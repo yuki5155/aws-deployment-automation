@@ -1,0 +1,719 @@
+# GitHub Actions用のIAMロールとOIDCプロバイダーが事前に作成されている必要があります
+# 詳細は README.md の「🏗️ インフラストラクチャ > 初期セットアップ」セクションを参照してください
+
+name: Deploy Backend Stack
+
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: 'Environment to deploy to'
+        required: true
+        default: 'dev'
+        type: choice
+        options:
+          - dev
+          - stg
+          - prod
+      action:
+        description: 'Action to perform'
+        required: true
+        default: 'deploy'
+        type: choice
+        options:
+          - plan
+          - diff
+          - deploy
+          - destroy
+      image_tag:
+        description: 'Image tag to deploy'
+        required: false
+        type: string
+        default: 'latest'
+      container_port:
+        description: 'Container port'
+        required: false
+        type: number
+        default: 8000
+      cpu:
+        description: 'CPU units (256 or 512)'
+        required: false
+        type: number
+        default: 256
+      memory:
+        description: 'Memory in MiB (512 or 1024)'
+        required: false
+        type: number
+        default: 512
+      desired_count:
+        description: 'Number of tasks to run'
+        required: false
+        type: number
+        default: 1
+      force_recreate:
+        description: 'Force recreate ECS service'
+        required: false
+        type: boolean
+        default: false
+  push:
+    branches:
+      - main
+    paths:
+      - 'backend/**'
+      - 'iac/**'
+      - '.github/workflows/deploy-backend.yml'
+
+env:
+  AWS_REGION: ${{ secrets.AWS_REGION }}
+  DOMAIN_NAME: ${{ secrets.BACKEND_DOMAIN_NAME }}
+
+jobs:
+  # アプリケーションのビルドとテスト
+  test-app:
+    runs-on: ubuntu-latest
+    if: github.event_name != 'workflow_dispatch' || github.event.inputs.action == 'deploy'
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+      
+      - name: Setup Python
+        uses: actions/setup-python@v4
+        with:
+          python-version: '3.13'
+          cache: 'pip'
+          cache-dependency-path: 'backend/requirements.txt'
+      
+      - name: Install Python dependencies
+        run: |
+          cd backend
+          pip install -r requirements.txt
+      
+      - name: Test application
+        run: |
+          cd backend
+          echo "=== Starting FastAPI app in background ==="
+          cd app
+          uvicorn main:app --host 0.0.0.0 --port 8000 &
+          APP_PID=$!
+          
+          echo "=== Waiting for app to start ==="
+          sleep 10
+          
+          echo "=== Testing endpoints ==="
+          # Test health endpoint
+          curl -f http://localhost:8000/health || exit 1
+          
+          echo "=== All tests passed ==="
+          kill $APP_PID
+      
+      - name: Build Docker image (test)
+        run: |
+          cd backend
+          docker build -f dockers/Dockerfile.prod -t test-fastapi-app:latest .
+          
+      - name: Test Docker container
+        run: |
+          cd backend
+          # Run container in detached mode
+          docker run -d --name test-container -p 8001:8000 test-fastapi-app:latest
+          
+          # Wait for container to start
+          sleep 15
+          
+          # Test health endpoint
+          curl -f http://localhost:8001/health || exit 1
+          
+          echo "=== Docker tests passed ==="
+          docker stop test-container
+          docker rm test-container
+
+  # ECRにアプリケーションイメージをプッシュ
+  push-to-ecr:
+    runs-on: ubuntu-latest
+    needs: test-app
+    if: |
+      always() && 
+      (needs.test-app.result == 'success' || needs.test-app.result == 'skipped') &&
+      ((github.event_name == 'push' && github.ref == 'refs/heads/main') || 
+       (github.event_name == 'workflow_dispatch' && github.event.inputs.action == 'deploy'))
+    environment: ${{ (github.event.inputs.environment == 'prod' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) && 'production' || 'staging' }}
+    
+    permissions:
+      id-token: write
+      contents: read
+    
+    outputs:
+      image-uri: ${{ steps.build-image.outputs.image-uri }}
+      environment: ${{ steps.set-env.outputs.environment }}
+      repository-exists: ${{ steps.check-ecr.outputs.repository-exists }}
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+      
+      - name: Set environment
+        id: set-env
+        run: |
+          if [ "${{ github.event_name }}" = "push" ] && [ "${{ github.ref }}" = "refs/heads/main" ]; then
+            echo "environment=prod" >> $GITHUB_OUTPUT
+          elif [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "environment=${{ github.event.inputs.environment }}" >> $GITHUB_OUTPUT
+          else
+            echo "environment=stg" >> $GITHUB_OUTPUT
+          fi
+      
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_TO_ASSUME }}
+          aws-region: ${{ secrets.AWS_REGION }}
+          role-session-name: GitHubActions-Backend-ECR-${{ steps.set-env.outputs.environment }}
+      
+      - name: Check ECR repository exists
+        id: check-ecr
+        run: |
+          ECR_REPOSITORY="${{ steps.set-env.outputs.environment }}-fastapi-backend"
+          
+          echo "=== Checking ECR repository existence ==="
+          echo "Repository name: $ECR_REPOSITORY"
+          
+          if aws ecr describe-repositories --repository-names $ECR_REPOSITORY >/dev/null 2>&1; then
+            echo "✅ ECR repository exists: $ECR_REPOSITORY"
+            echo "📦 Application image will be built and pushed"
+            echo "repository-exists=true" >> $GITHUB_OUTPUT
+          else
+            echo "❌ ECR repository does not exist: $ECR_REPOSITORY"
+            echo "🏗️ Infrastructure-only deployment will proceed"
+            echo "ℹ️ ECR repository will be created by ECS stack deployment"
+            echo "repository-exists=false" >> $GITHUB_OUTPUT
+          fi
+      
+      - name: Login to Amazon ECR
+        if: steps.check-ecr.outputs.repository-exists == 'true'
+        id: login-ecr
+        uses: aws-actions/amazon-ecr-login@v2
+      
+      - name: Build and push image
+        if: steps.check-ecr.outputs.repository-exists == 'true'
+        id: build-image
+        run: |
+          cd backend
+          
+          # ECRリポジトリ名を環境から取得
+          ECR_REPOSITORY="${{ steps.set-env.outputs.environment }}-fastapi-backend"
+          ECR_REGISTRY="${{ steps.login-ecr.outputs.registry }}"
+          IMAGE_TAG="${{ github.sha }}"
+          
+          echo "=== Building Docker image ==="
+          docker build -f dockers/Dockerfile.prod -t $ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG .
+          docker tag $ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG $ECR_REGISTRY/$ECR_REPOSITORY:latest
+          
+          echo "=== Pushing to ECR ==="
+          docker push $ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG
+          docker push $ECR_REGISTRY/$ECR_REPOSITORY:latest
+          
+          echo "image-uri=$ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG" >> $GITHUB_OUTPUT
+          echo "=== Image pushed successfully ==="
+          echo "Image URI: $ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG"
+
+  # ECSスタックのデプロイ・管理
+  deploy-backend-stack:
+    name: Backend Stack ${{ github.event.inputs.action || 'deploy' }}
+    runs-on: ubuntu-latest
+    if: |
+      always() &&
+      github.event_name == 'workflow_dispatch' && 
+      (github.event.inputs.action == 'destroy' || 
+       github.event.inputs.action == 'plan' || 
+       github.event.inputs.action == 'diff' ||
+       (github.event.inputs.action == 'deploy' && 
+        (needs.push-to-ecr.result == 'success' || needs.push-to-ecr.result == 'skipped')))
+    environment: ${{ github.event.inputs.environment == 'prod' && 'production' || 'staging' }}
+    needs: [push-to-ecr]
+    
+    permissions:
+      id-token: write
+      contents: read
+    
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '18'
+          cache: 'npm'
+          cache-dependency-path: 'iac/package.json'
+      
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_TO_ASSUME }}
+          aws-region: ${{ secrets.AWS_REGION }}
+          role-session-name: GitHubActions-BackendStackDeploy-${{ github.event.inputs.environment }}
+      
+      - name: Install dependencies
+        run: |
+          cd iac
+          npm install
+      
+      - name: Build CDK project
+        run: |
+          cd iac
+          npm run build
+      
+      - name: CDK Plan (Synth)
+        if: github.event.inputs.action == 'plan'
+        run: |
+          cd iac
+          echo "=== CDK Synth (Plan) ==="
+          npx cdk synth ${{ github.event.inputs.environment }}-BackendStack \
+            --app "node bin/backend.js" \
+            --context environment=${{ github.event.inputs.environment }} \
+            --context costLevel=standard \
+            --context domainName=${{ secrets.BACKEND_DOMAIN_NAME }} \
+            --context containerPort=${{ github.event.inputs.container_port || 8000 }}
+          
+          echo "=== Plan completed ==="
+        env:
+          AWS_DEFAULT_REGION: ${{ secrets.AWS_REGION }}
+          ENVIRONMENT: ${{ github.event.inputs.environment }}
+      
+      - name: CDK Diff
+        if: github.event.inputs.action == 'diff'
+        run: |
+          cd iac
+          echo "=== CDK Diff ==="
+          npx cdk diff ${{ github.event.inputs.environment }}-BackendStack \
+            --app "node bin/backend.js" \
+            --context environment=${{ github.event.inputs.environment }} \
+            --context costLevel=standard \
+            --context domainName=${{ secrets.BACKEND_DOMAIN_NAME }} \
+            --context containerPort=${{ github.event.inputs.container_port || 8000 }} \
+            --no-version-reporting || true
+          
+          echo "=== Diff completed ==="
+        env:
+          AWS_DEFAULT_REGION: ${{ secrets.AWS_REGION }}
+          ENVIRONMENT: ${{ github.event.inputs.environment }}
+      
+      - name: Force service recreation (if requested)
+        if: github.event.inputs.action == 'deploy' && github.event.inputs.force_recreate == 'true'
+        run: |
+          echo "=== Force recreating ECS service ==="
+          CLUSTER_NAME="${{ github.event.inputs.environment }}-BackendCluster"
+          SERVICE_NAME="${{ github.event.inputs.environment }}-BackendService"
+          
+          # Check if service exists
+          SERVICE_EXISTS=$(aws ecs describe-services --cluster $CLUSTER_NAME --services $SERVICE_NAME --query 'services[?status==`ACTIVE`]' --output text 2>/dev/null || echo "")
+          
+          if [ -n "$SERVICE_EXISTS" ]; then
+            echo "Scaling down service to 0..."
+            aws ecs update-service --cluster $CLUSTER_NAME --service $SERVICE_NAME --desired-count 0
+            
+            echo "Waiting for service to scale down..."
+            aws ecs wait services-stable --cluster $CLUSTER_NAME --services $SERVICE_NAME --waiter-config 'maxAttempts=20,delay=30'
+            
+            echo "Deleting service..."
+            aws ecs delete-service --cluster $CLUSTER_NAME --service $SERVICE_NAME --force
+            
+            echo "Service deleted. New service will be created during deployment."
+          else
+            echo "Service does not exist or is already inactive."
+          fi
+      
+      - name: CDK Deploy
+        if: github.event.inputs.action == 'deploy'
+        run: |
+          cd iac
+          echo "=== Deploying Backend Stack ==="
+          
+          # Prepare context parameters
+          CONTEXTS="--context environment=${{ github.event.inputs.environment }} --context costLevel=standard --context domainName=${{ secrets.BACKEND_DOMAIN_NAME }} --context containerPort=${{ github.event.inputs.container_port || 8000 }}"
+          
+          echo "Context parameters: $CONTEXTS"
+          echo "🔍 Automatic certificate and hosted zone detection enabled"
+          
+          # ECRリポジトリ存在状況をログに出力
+          if [ "${{ needs.push-to-ecr.outputs.repository-exists }}" = "true" ]; then
+            echo "📦 Application image available - deploying with latest image"
+          else
+            echo "🏗️ No application image - deploying infrastructure only"
+            echo "ℹ️ ECR repository will be created for future application deployments"
+          fi
+          
+          # Deploy with retries
+          RETRY_COUNT=0
+          MAX_RETRIES=3
+          
+          while [ $RETRY_COUNT -lt $MAX_RETRIES ]; do
+            echo "Deploy attempt $((RETRY_COUNT + 1))/$MAX_RETRIES"
+            
+            if npx cdk deploy ${{ github.event.inputs.environment }}-BackendStack \
+              --app "node bin/backend.js" \
+              --require-approval never \
+              $CONTEXTS \
+              --outputs-file backend-outputs.json \
+              --no-version-reporting; then
+              echo "✅ Deployment successful!"
+              break
+            else
+              RETRY_COUNT=$((RETRY_COUNT + 1))
+              if [ $RETRY_COUNT -lt $MAX_RETRIES ]; then
+                echo "⚠️ Deployment failed, retrying in 30 seconds..."
+                sleep 30
+              else
+                echo "❌ Deployment failed after $MAX_RETRIES attempts"
+                exit 1
+              fi
+            fi
+          done
+          
+          echo "=== Deployment completed ==="
+          if [ -f backend-outputs.json ]; then
+            echo "📋 Stack outputs:"
+            cat backend-outputs.json
+          fi
+        env:
+          AWS_DEFAULT_REGION: ${{ secrets.AWS_REGION }}
+          ENVIRONMENT: ${{ github.event.inputs.environment }}
+      
+      - name: Post-deployment verification
+        if: github.event.inputs.action == 'deploy'
+        run: |
+          echo "=== Post-deployment verification ==="
+          CLUSTER_NAME="${{ github.event.inputs.environment }}-BackendCluster"
+          SERVICE_NAME="${{ github.event.inputs.environment }}-BackendService"
+          
+          # Check cluster status
+          CLUSTER_STATUS=$(aws ecs describe-clusters --clusters $CLUSTER_NAME --query 'clusters[0].status' --output text 2>/dev/null || echo "NOT_FOUND")
+          echo "Cluster status: $CLUSTER_STATUS"
+          
+          # Check service status
+          SERVICE_STATUS=$(aws ecs describe-services --cluster $CLUSTER_NAME --services $SERVICE_NAME --query 'services[0].status' --output text 2>/dev/null || echo "NOT_FOUND")
+          echo "Service status: $SERVICE_STATUS"
+          
+          # Check running tasks
+          RUNNING_COUNT=$(aws ecs describe-services --cluster $CLUSTER_NAME --services $SERVICE_NAME --query 'services[0].runningCount' --output text 2>/dev/null || echo "0")
+          DESIRED_COUNT=$(aws ecs describe-services --cluster $CLUSTER_NAME --services $SERVICE_NAME --query 'services[0].desiredCount' --output text 2>/dev/null || echo "0")
+          echo "Tasks - Running: $RUNNING_COUNT, Desired: $DESIRED_COUNT"
+          
+          # Check load balancer
+          if [ -f backend-outputs.json ]; then
+            ALB_DNS=$(cat backend-outputs.json | jq -r '.["'${{ github.event.inputs.environment }}'-BackendStack"].LoadBalancerDNS // empty' 2>/dev/null || echo "")
+            if [ -n "$ALB_DNS" ]; then
+              echo "Load Balancer DNS: $ALB_DNS"
+              echo "Health check URL: http://$ALB_DNS/health"
+            fi
+          fi
+          
+          if [ "$SERVICE_STATUS" = "ACTIVE" ] && [ "$RUNNING_COUNT" -gt "0" ]; then
+            echo "✅ Backend service is running successfully!"
+          else
+            echo "⚠️ Backend service may not be fully operational yet"
+            if [ "${{ needs.push-to-ecr.outputs.repository-exists }}" = "false" ]; then
+              echo "💡 To deploy application: push app changes or re-run workflow after ECR repository creation"
+            fi
+          fi
+      
+      - name: CDK Destroy
+        if: github.event.inputs.action == 'destroy'
+        run: |
+          cd iac
+          echo "=== Pre-destroy cleanup ==="
+          CLUSTER_NAME="${{ github.event.inputs.environment }}-BackendCluster"
+          SERVICE_NAME="${{ github.event.inputs.environment }}-BackendService"
+          ECR_REPOSITORY="${{ github.event.inputs.environment }}-fastapi-backend"
+          STACK_NAME="${{ github.event.inputs.environment }}-BackendStack"
+          
+          # Check if stack exists
+          if aws cloudformation describe-stacks --stack-name $STACK_NAME >/dev/null 2>&1; then
+            echo "Found CloudFormation stack: $STACK_NAME"
+            
+            # Get ALB information for cleanup
+            ALB_ARN=$(aws cloudformation describe-stack-resources --stack-name $STACK_NAME --query 'StackResources[?ResourceType==`AWS::ElasticLoadBalancingV2::LoadBalancer`].PhysicalResourceId' --output text 2>/dev/null || echo "")
+            
+            if [ -n "$ALB_ARN" ] && [ "$ALB_ARN" != "None" ]; then
+              echo "Found ALB: $ALB_ARN"
+              
+              # Get target groups associated with the ALB
+              TARGET_GROUPS=$(aws elbv2 describe-target-groups --load-balancer-arn $ALB_ARN --query 'TargetGroups[].TargetGroupArn' --output text 2>/dev/null || echo "")
+              
+              if [ -n "$TARGET_GROUPS" ]; then
+                echo "Draining targets from target groups..."
+                for TG_ARN in $TARGET_GROUPS; do
+                  echo "Draining targets from: $TG_ARN"
+                  # Get healthy targets
+                  TARGETS=$(aws elbv2 describe-target-health --target-group-arn $TG_ARN --query 'TargetHealthDescriptions[?TargetHealth.State==`healthy`].Target.Id' --output text 2>/dev/null || echo "")
+                  
+                  if [ -n "$TARGETS" ]; then
+                    echo "Found healthy targets, waiting for natural draining..."
+                    # Instead of forcefully deregistering, let ECS service cleanup handle this
+                  fi
+                done
+              fi
+            fi
+            
+            # Check if cluster exists and clean up ECS resources
+            if aws ecs describe-clusters --clusters $CLUSTER_NAME --query 'clusters[?status==`ACTIVE`]' --output text 2>/dev/null | grep -q .; then
+              echo "Found active ECS cluster: $CLUSTER_NAME"
+              
+              # Check if service exists and is active
+              SERVICE_EXISTS=$(aws ecs describe-services --cluster $CLUSTER_NAME --services $SERVICE_NAME --query 'services[?status==`ACTIVE`]' --output text 2>/dev/null || echo "")
+              
+              if [ -n "$SERVICE_EXISTS" ]; then
+                echo "Stopping ECS service: $SERVICE_NAME"
+                
+                # Scale down to 0 first
+                aws ecs update-service --cluster $CLUSTER_NAME --service $SERVICE_NAME --desired-count 0
+                
+                echo "Waiting for tasks to stop (max 10 minutes)..."
+                # Wait for tasks to stop with timeout
+                timeout 600 aws ecs wait services-stable --cluster $CLUSTER_NAME --services $SERVICE_NAME --waiter-config 'maxAttempts=20,delay=30' || echo "Warning: Service didn't stabilize within timeout, continuing..."
+                
+                # Force delete service
+                echo "Force deleting ECS service..."
+                aws ecs delete-service --cluster $CLUSTER_NAME --service $SERVICE_NAME --force || echo "Warning: Service deletion failed, continuing..."
+                
+                echo "Waiting for service deletion..."
+                sleep 30
+              else
+                echo "No active ECS service found"
+              fi
+              
+              # Clean up any remaining tasks
+              REMAINING_TASKS=$(aws ecs list-tasks --cluster $CLUSTER_NAME --query 'taskArns' --output text 2>/dev/null || echo "")
+              if [ -n "$REMAINING_TASKS" ] && [ "$REMAINING_TASKS" != "None" ]; then
+                echo "Found remaining tasks, stopping them..."
+                for TASK_ARN in $REMAINING_TASKS; do
+                  aws ecs stop-task --cluster $CLUSTER_NAME --task $TASK_ARN --reason "Stack cleanup" 2>/dev/null || echo "Warning: Failed to stop task $TASK_ARN"
+                done
+                sleep 10
+              fi
+            else
+              echo "No active ECS cluster found"
+            fi
+            
+            # Clean up Route53 records manually if needed (DNS records sometimes block ALB deletion)
+            if [ -n "${{ secrets.BACKEND_DOMAIN_NAME }}" ]; then
+              echo "Checking Route53 records for domain: ${{ secrets.BACKEND_DOMAIN_NAME }}"
+              
+              # Extract root domain
+              DOMAIN_PARTS=$(echo "${{ secrets.BACKEND_DOMAIN_NAME }}" | tr '.' '\n')
+              ROOT_DOMAIN=$(echo "$DOMAIN_PARTS" | tail -2 | tr '\n' '.' | sed 's/\.$//')
+              
+              echo "Root domain: $ROOT_DOMAIN"
+              
+              # Find hosted zone
+              HOSTED_ZONE_ID=$(aws route53 list-hosted-zones-by-name --dns-name $ROOT_DOMAIN --query 'HostedZones[0].Id' --output text 2>/dev/null | sed 's|/hostedzone/||' || echo "")
+              
+              if [ -n "$HOSTED_ZONE_ID" ] && [ "$HOSTED_ZONE_ID" != "None" ]; then
+                echo "Found hosted zone: $HOSTED_ZONE_ID"
+                
+                # Check for A record pointing to ALB
+                A_RECORD=$(aws route53 list-resource-record-sets --hosted-zone-id $HOSTED_ZONE_ID --query "ResourceRecordSets[?Name=='${{ secrets.BACKEND_DOMAIN_NAME }}.'].AliasTarget.DNSName" --output text 2>/dev/null || echo "")
+                
+                if [ -n "$A_RECORD" ] && [ "$A_RECORD" != "None" ]; then
+                  echo "Found A record for domain, it will be cleaned up by CloudFormation"
+                fi
+              fi
+            fi
+          else
+            echo "CloudFormation stack not found: $STACK_NAME"
+          fi
+          
+          echo "=== Destroying Backend Stack ==="
+          
+          # Destroy with retries and better error handling
+          RETRY_COUNT=0
+          MAX_RETRIES=3
+          
+          while [ $RETRY_COUNT -lt $MAX_RETRIES ]; do
+            echo "Destroy attempt $((RETRY_COUNT + 1))/$MAX_RETRIES"
+            
+            # Set longer timeouts for destroy operation
+            export CDK_DESTROY_TIMEOUT=1800  # 30 minutes
+            
+            if timeout 2000 npx cdk destroy ${{ github.event.inputs.environment }}-BackendStack \
+              --app "node bin/backend.js" \
+              --force \
+              --context environment=${{ github.event.inputs.environment }} \
+              --context costLevel=standard \
+              --context domainName=${{ secrets.BACKEND_DOMAIN_NAME }} \
+              --context containerPort=${{ github.event.inputs.container_port || 8000 }} \
+              --no-version-reporting; then
+              echo "✅ Stack destroyed successfully!"
+              break
+            else
+              DESTROY_EXIT_CODE=$?
+              echo "❌ Destroy failed with exit code: $DESTROY_EXIT_CODE"
+              
+              RETRY_COUNT=$((RETRY_COUNT + 1))
+              
+              if [ $RETRY_COUNT -lt $MAX_RETRIES ]; then
+                echo "⚠️ Destroy failed, analyzing resources and retrying in 90 seconds..."
+                
+                # Show remaining resources for debugging
+                echo "=== Checking remaining resources ==="
+                if aws cloudformation describe-stack-resources --stack-name $STACK_NAME 2>/dev/null; then
+                  echo "Stack still exists, checking problematic resources..."
+                  
+                  # Check for deletion-protected resources
+                  aws cloudformation describe-stack-events --stack-name $STACK_NAME --query 'StackEvents[?ResourceStatus==`DELETE_FAILED`].[LogicalResourceId,ResourceStatusReason]' --output table 2>/dev/null || echo "No recent delete failures found"
+                  
+                  # Check for resources with dependencies
+                  aws cloudformation describe-stack-resources --stack-name $STACK_NAME --query 'StackResources[?ResourceStatus==`DELETE_FAILED`].[LogicalResourceId,ResourceType,ResourceStatusReason]' --output table 2>/dev/null || echo "No failed resources found"
+                  
+                else
+                  echo "Stack not found or already deleted"
+                fi
+                
+                # Force cleanup of specific problematic resources
+                echo "=== Force cleanup attempt ==="
+                
+                # Try to clean up remaining ECS resources
+                if aws ecs describe-clusters --clusters $CLUSTER_NAME >/dev/null 2>&1; then
+                  echo "Cluster still exists, attempting force cleanup..."
+                  aws ecs delete-cluster --cluster $CLUSTER_NAME 2>/dev/null || echo "Cluster deletion failed"
+                fi
+                
+                sleep 90
+              else
+                echo "❌ Destroy failed after $MAX_RETRIES attempts"
+                echo "Manual cleanup may be required"
+                
+                # Final resource status check
+                echo "=== Final resource status check ==="
+                if aws cloudformation describe-stack-resources --stack-name $STACK_NAME 2>/dev/null; then
+                  echo "📋 Remaining resources in stack:"
+                  aws cloudformation describe-stack-resources --stack-name $STACK_NAME --query 'StackResources[].[LogicalResourceId,ResourceType,ResourceStatus]' --output table
+                  
+                  echo "📋 Recent stack events:"
+                  aws cloudformation describe-stack-events --stack-name $STACK_NAME --max-items 20 --query 'StackEvents[].[Timestamp,LogicalResourceId,ResourceStatus,ResourceStatusReason]' --output table
+                else
+                  echo "Stack appears to be deleted successfully"
+                fi
+                
+                # Don't exit with error code if stack is actually gone
+                if aws cloudformation describe-stacks --stack-name $STACK_NAME >/dev/null 2>&1; then
+                  echo "Stack still exists - manual cleanup required"
+                  exit 1
+                else
+                  echo "Stack successfully deleted despite errors"
+                  break
+                fi
+              fi
+            fi
+          done
+          
+          echo "🗑️ Stack destroy process completed"
+        env:
+          AWS_DEFAULT_REGION: ${{ secrets.AWS_REGION }}
+          ENVIRONMENT: ${{ github.event.inputs.environment }}
+      
+      - name: Upload outputs as artifact
+        if: github.event.inputs.action == 'deploy' && always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: backend-stack-outputs-${{ github.event.inputs.environment }}
+          path: |
+            iac/backend-outputs.json
+            iac/cdk.out/
+          retention-days: 30
+
+  # 自動デプロイ: アプリケーションのみ更新
+  update-backend-service:
+    name: Update Backend Service
+    runs-on: ubuntu-latest
+    needs: [push-to-ecr]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.push-to-ecr.outputs.repository-exists == 'true'
+    environment: production
+    
+    permissions:
+      id-token: write
+      contents: read
+    
+    steps:
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_TO_ASSUME }}
+          aws-region: ${{ secrets.AWS_REGION }}
+          role-session-name: GitHubActions-BackendServiceUpdate-prod
+      
+      - name: Update ECS service
+        run: |
+          ENVIRONMENT="${{ needs.push-to-ecr.outputs.environment }}"
+          CLUSTER_NAME="${ENVIRONMENT}-BackendCluster"
+          SERVICE_NAME="${ENVIRONMENT}-BackendService"
+          TASK_FAMILY="${ENVIRONMENT}-BackendTaskDefinition"
+          IMAGE_URI="${{ needs.push-to-ecr.outputs.image-uri }}"
+          
+          echo "=== Updating ECS service ==="
+          echo "Environment: $ENVIRONMENT"
+          echo "Cluster: $CLUSTER_NAME"
+          echo "Service: $SERVICE_NAME"
+          echo "Image: $IMAGE_URI"
+          
+          # 現在のタスク定義を取得
+          TASK_DEFINITION=$(aws ecs describe-task-definition --task-definition $TASK_FAMILY --query taskDefinition)
+          
+          # 新しいタスク定義を作成（イメージURIを更新）
+          NEW_TASK_DEFINITION=$(echo $TASK_DEFINITION | jq --arg IMAGE_URI "$IMAGE_URI" '.containerDefinitions[0].image = $IMAGE_URI | del(.taskDefinitionArn) | del(.revision) | del(.status) | del(.requiresAttributes) | del(.placementConstraints) | del(.compatibilities) | del(.registeredAt) | del(.registeredBy)')
+          
+          # 新しいタスク定義を登録
+          NEW_TASK_DEF_ARN=$(echo $NEW_TASK_DEFINITION | aws ecs register-task-definition --cli-input-json file:///dev/stdin --query 'taskDefinition.taskDefinitionArn' --output text)
+          
+          echo "New task definition ARN: $NEW_TASK_DEF_ARN"
+          
+          # サービスを更新
+          aws ecs update-service --cluster $CLUSTER_NAME --service $SERVICE_NAME --task-definition $NEW_TASK_DEF_ARN
+          
+          echo "=== Waiting for service to stabilize ==="
+          aws ecs wait services-stable --cluster $CLUSTER_NAME --services $SERVICE_NAME
+          
+          echo "=== Service updated successfully ==="
+
+  # 通知
+  notify-success:
+    runs-on: ubuntu-latest
+    needs: [deploy-backend-stack, update-backend-service]
+    if: always() && (needs.deploy-backend-stack.result == 'success' || needs.update-backend-service.result == 'success')
+    
+    steps:
+      - name: Notify deployment success
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "🎉 Backend deployment completed successfully!"
+            echo "Environment: ${{ github.event.inputs.environment }}"
+            echo "Action: ${{ github.event.inputs.action }}"
+          else
+            echo "🚀 Application deployed successfully!"
+            echo "Environment: ${{ needs.push-to-ecr.outputs.environment }}"
+            echo "Image: ${{ needs.push-to-ecr.outputs.image-uri }}"
+          fi
+
+  notify-failure:
+    runs-on: ubuntu-latest
+    needs: [test-app, push-to-ecr, deploy-backend-stack, update-backend-service]
+    if: always() && (needs.test-app.result == 'failure' || needs.push-to-ecr.result == 'failure' || needs.deploy-backend-stack.result == 'failure' || needs.update-backend-service.result == 'failure')
+    
+    steps:
+      - name: Notify deployment failure
+        run: |
+          echo "❌ Deployment failed!"
+          echo "Test app: ${{ needs.test-app.result }}"
+          echo "Push to ECR: ${{ needs.push-to-ecr.result }}"
+          echo "Deploy Backend stack: ${{ needs.deploy-backend-stack.result }}"
+          echo "Update Backend service: ${{ needs.update-backend-service.result }}"
+          
+          # ECRリポジトリ存在確認結果も表示
+          if [ "${{ needs.push-to-ecr.outputs.repository-exists }}" = "false" ]; then
+            echo ""
+            echo "ℹ️ ECR repository was not found during this run"
+            echo "   Consider deploying the Backend stack first to create the repository"
+          fi
+          
+          exit 1 

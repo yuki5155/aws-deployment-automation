@@ -1,0 +1,105 @@
+#!/usr/bin/env node
+import * as cdk from 'aws-cdk-lib';
+import * as path from 'path';
+import * as fs from 'fs';
+
+const app = new cdk.App();
+
+// Context から設定を取得
+const environment = app.node.tryGetContext('environment') || process.env.ENVIRONMENT || 'dev';
+const costLevel = app.node.tryGetContext('costLevel') || process.env.COST_LEVEL || 'standard';
+const domainName = app.node.tryGetContext('domainName') || process.env.DOMAIN_NAME;
+const containerPort = app.node.tryGetContext('containerPort') || (process.env.CONTAINER_PORT ? parseInt(process.env.CONTAINER_PORT) : 8000);
+const imageTag = process.env.IMAGE_TAG || 'latest';
+const cpu = process.env.CPU ? parseInt(process.env.CPU) : 256;
+const memory = process.env.MEMORY ? parseInt(process.env.MEMORY) : 512;
+const desiredCount = process.env.DESIRED_COUNT ? parseInt(process.env.DESIRED_COUNT) : 1;
+
+const stackName = `${environment}-BackendStack`;
+
+// バリデーション
+const validCostLevels = ['minimal', 'standard', 'high-availability'];
+if (!validCostLevels.includes(costLevel)) {
+  throw new Error(`Invalid costLevel: ${costLevel}. Valid options are: ${validCostLevels.join(', ')}`);
+}
+
+console.log(`Environment: ${environment}`);
+console.log(`Cost Level: ${costLevel}`);
+console.log(`Stack Name: ${stackName}`);
+console.log(`Domain Name: ${domainName}`);
+console.log(`Image Tag: ${imageTag}`);
+console.log(`Container Port: ${containerPort}`);
+console.log(`CPU: ${cpu}`);
+console.log(`Memory: ${memory}`);
+console.log(`Desired Count: ${desiredCount}`);
+
+// 複数のパスを試して確実にモジュールを読み込み
+function loadBackendStack() {
+  const possiblePaths = [
+    path.join(__dirname, '..', 'lib', 'backend-stack'),
+    path.join(__dirname, '..', 'lib', 'backend-stack.js'),
+    path.join(process.cwd(), 'lib', 'backend-stack'),
+    path.join(process.cwd(), 'lib', 'backend-stack.js'),
+  ];
+
+  console.log('Current working directory:', process.cwd());
+  console.log('__dirname:', __dirname);
+
+  for (const backendStackPath of possiblePaths) {
+    console.log(`Trying to load: ${backendStackPath}`);
+    
+    try {
+      // ファイルの存在確認
+      const jsPath = backendStackPath.endsWith('.js') ? backendStackPath : `${backendStackPath}.js`;
+      if (fs.existsSync(jsPath)) {
+        console.log(`Found file: ${jsPath}`);
+        const { BackendStack } = require(backendStackPath);
+        return BackendStack;
+      } else {
+        console.log(`File not found: ${jsPath}`);
+      }
+    } catch (error) {
+      console.log(`Error loading ${backendStackPath}:`, error.message);
+    }
+  }
+
+  throw new Error('BackendStack module could not be loaded from any expected path');
+}
+
+try {
+  const BackendStack = loadBackendStack();
+
+  // BackendStackを作成
+  new BackendStack(app, stackName, {
+    environment: environment,
+    domainName,
+    imageTag,
+    containerPort,
+    cpu,
+    memory,
+    desiredCount,
+    /* If you don't specify 'env', this stack will be environment-agnostic.
+     * Account/Region-dependent features and context lookups will not work,
+     * but a single synthesized template can be deployed anywhere. */
+
+    /* Uncomment the next line to specialize this stack for the AWS Account
+     * and Region that are implied by the current CLI configuration. */
+    // env: { account: process.env.CDK_DEFAULT_ACCOUNT, region: process.env.CDK_DEFAULT_REGION },
+
+    /* Uncomment the next line if you know exactly what Account and Region you
+     * want to deploy the stack to. */
+    // env: { account: '123456789012', region: 'us-east-1' },
+
+    /* For more information, see https://docs.aws.amazon.com/cdk/latest/guide/environments.html */
+    tags: {
+      Environment: environment,
+      StackType: 'Backend',
+      CostLevel: costLevel
+    }
+  });
+
+  console.log(`Successfully created ${stackName} with cost level: ${costLevel}`);
+} catch (error) {
+  console.error('Failed to create BackendStack:', error.message);
+  process.exit(1);
+} 

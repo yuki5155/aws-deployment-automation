@@ -1,0 +1,288 @@
+# GitHub Actions用のIAMロールとOIDCプロバイダーが事前に作成されている必要があります
+# 詳細は README.md の「🏗️ インフラストラクチャ > 初期セットアップ」セクションを参照してください
+
+name: Deploy Network Stack
+
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: 'デプロイ環境'
+        required: true
+        default: 'dev'
+        type: choice
+        options:
+          - dev
+          - stg
+          - prod
+      cost_level:
+        description: 'コストレベル'
+        required: true
+        default: 'standard'
+        type: choice
+        options:
+          - minimal
+          - standard
+          - high-availability
+      action:
+        description: 'Action to perform'
+        required: true
+        default: 'deploy'
+        type: choice
+        options:
+          - deploy
+          - destroy
+          - diff
+
+jobs:
+  deploy-network:
+    runs-on: ubuntu-latest
+    environment: ${{ github.event.inputs.environment == 'prod' && 'production' || 'staging' }}
+    
+    permissions:
+      id-token: write
+      contents: read
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+      
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '18'
+          cache: 'npm'
+          cache-dependency-path: 'iac/package.json'
+      
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_TO_ASSUME }}
+          aws-region: ${{ secrets.AWS_REGION }}
+          role-session-name: GitHubActions-NetworkDeploy-${{ github.event.inputs.environment }}
+      
+      - name: Install dependencies
+        run: |
+          cd iac
+          npm install
+      
+      - name: Debug - Pre-build file structure
+        run: |
+          cd iac
+          echo "=== Pre-build working directory ==="
+          pwd
+          echo "=== Pre-build TypeScript files ==="
+          find . -name "*.ts" -exec ls -la {} \; | head -10
+          echo "=== Pre-build JavaScript files ==="
+          find . -name "*.js" -exec ls -la {} \; | head -10
+          echo "=== Pre-build - Check source files ==="
+          test -f lib/network-stack.ts && echo "✓ lib/network-stack.ts EXISTS" || echo "✗ lib/network-stack.ts MISSING"
+          test -f bin/network.ts && echo "✓ bin/network.ts EXISTS" || echo "✗ bin/network.ts MISSING"
+      
+      - name: Build CDK project
+        run: |
+          cd iac
+          echo "=== Starting build process ==="
+          # Clean previous build
+          npm run clean || rm -rf dist bin/*.js bin/*.d.ts lib/*.js lib/*.d.ts || true
+          echo "=== Clean completed ==="
+          echo "=== TypeScript configuration ==="
+          cat tsconfig.json
+          echo "=== Source files before build ==="
+          echo "bin/ contents:"
+          ls -la bin/ || echo "bin directory empty/missing"
+          echo "lib/ contents:"
+          ls -la lib/ || echo "lib directory empty/missing"
+          echo "=== Running TypeScript compilation ==="
+          npx tsc --listFiles --diagnostics 2>&1 | tail -20
+          echo "=== TypeScript compilation completed ==="
+          echo "=== Checking dist directory structure ==="
+          find dist -type f 2>/dev/null || echo "dist directory is empty or missing"
+          echo "=== Detailed dist directory contents ==="
+          ls -laR dist/ 2>/dev/null || echo "Cannot list dist directory"
+          echo "=== Specific file checks ==="
+          echo "Checking dist/bin/network.js:"
+          test -f dist/bin/network.js && echo "✓ EXISTS" || echo "✗ MISSING"
+          echo "Checking dist/lib/network-stack.js:"
+          test -f dist/lib/network-stack.js && echo "✓ EXISTS" || echo "✗ MISSING"
+          echo "=== Manual copy attempt ==="
+          if [ -f dist/bin/network.js ]; then
+            mkdir -p bin lib
+            cp dist/bin/* bin/ 2>/dev/null || echo "Failed to copy bin files"
+          fi
+          if [ -f dist/lib/network-stack.js ]; then
+            cp dist/lib/* lib/ 2>/dev/null || echo "Failed to copy lib files"
+          else
+            echo "❌ dist/lib/network-stack.js not found - investigating"
+            echo "All TypeScript files:"
+            find . -name "*.ts" -type f
+            echo "Trying direct compilation:"
+            npx tsc lib/network-stack.ts --outDir dist/lib --declaration
+            echo "After direct compilation:"
+            ls -la dist/lib/ 2>/dev/null || echo "Still no lib files"
+          fi
+          echo "=== Final verification ==="
+          echo "bin/ after copy:"
+          ls -la bin/ || echo "bin directory still empty"
+          echo "lib/ after copy:"
+          ls -la lib/ || echo "lib directory still empty"
+        env:
+          ENVIRONMENT: ${{ github.event.inputs.environment }}
+          COST_LEVEL: ${{ github.event.inputs.cost_level }}
+      
+      - name: Debug - Post-build verification
+        run: |
+          cd iac
+          echo "=== Post-build working directory ==="
+          pwd
+          echo "=== Post-build - All files in lib/ ==="
+          ls -la lib/ || echo "lib directory missing"
+          echo "=== Post-build - All files in bin/ ==="
+          ls -la bin/ || echo "bin directory missing"
+          echo "=== Post-build - Check compiled files ==="
+          test -f lib/network-stack.js && echo "✓ lib/network-stack.js EXISTS" || echo "✗ lib/network-stack.js MISSING"
+          test -f bin/network.js && echo "✓ bin/network.js EXISTS" || echo "✗ bin/network.js MISSING"
+          echo "=== Post-build - File sizes ==="
+          wc -l lib/network-stack.js 2>/dev/null || echo "Cannot read lib/network-stack.js"
+          wc -l bin/network.js 2>/dev/null || echo "Cannot read bin/network.js"
+          echo "=== Post-build - Test Node.js require from bin ==="
+          cd bin
+          node -e "
+            const path = require('path');
+            const fs = require('fs');
+            console.log('Current dir:', process.cwd());
+            console.log('__dirname would be:', __dirname);
+            const testPath = path.join(__dirname, '..', 'lib', 'network-stack.js');
+            console.log('Testing path:', testPath);
+            console.log('File exists:', fs.existsSync(testPath));
+            if (fs.existsSync(testPath)) {
+              try {
+                const { NetworkStack } = require(testPath);
+                console.log('✓ NetworkStack loaded successfully');
+              } catch (e) {
+                console.log('✗ Error loading NetworkStack:', e.message);
+              }
+            }
+          "
+      
+      - name: CDK Bootstrap (if needed)
+        run: |
+          cd iac
+          echo "=== Checking CDK Bootstrap status ==="
+          
+          # Check if CDK is already bootstrapped
+          BOOTSTRAP_VERSION=$(aws ssm get-parameter --name /cdk-bootstrap/hnb659fds/version --region ${{ secrets.AWS_REGION }} --query 'Parameter.Value' --output text 2>/dev/null || echo "NOT_FOUND")
+          echo "Current bootstrap version: $BOOTSTRAP_VERSION"
+          
+          if [ "$BOOTSTRAP_VERSION" != "NOT_FOUND" ]; then
+            echo "✓ CDK is already bootstrapped with version $BOOTSTRAP_VERSION"
+            echo "Skipping bootstrap step"
+          else
+            echo "CDK not bootstrapped, checking for partial bootstrap..."
+            
+            # Check for failed or partial CDKToolkit stack
+            STACK_STATUS=$(aws cloudformation describe-stacks --stack-name CDKToolkit --region ${{ secrets.AWS_REGION }} --query 'Stacks[0].StackStatus' --output text 2>/dev/null || echo "NOT_FOUND")
+            echo "CDKToolkit stack status: $STACK_STATUS"
+            
+            if [ "$STACK_STATUS" = "ROLLBACK_FAILED" ] || [ "$STACK_STATUS" = "ROLLBACK_COMPLETE" ] || [ "$STACK_STATUS" = "CREATE_FAILED" ]; then
+              echo "Cleaning up failed CDKToolkit stack..."
+              aws cloudformation delete-stack --stack-name CDKToolkit --region ${{ secrets.AWS_REGION }}
+              echo "Waiting for stack deletion..."
+              aws cloudformation wait stack-delete-complete --stack-name CDKToolkit --region ${{ secrets.AWS_REGION }} --waiter-config 'maxAttempts=30,delay=30' || echo "Stack deletion completed or timed out"
+            fi
+            
+            # Check for orphaned S3 bucket and clean it up if needed
+            ACCOUNT_ID=$(aws sts get-caller-identity --query Account --output text)
+            BUCKET_NAME="cdk-hnb659fds-assets-$ACCOUNT_ID-${{ secrets.AWS_REGION }}"
+            if aws s3api head-bucket --bucket "$BUCKET_NAME" 2>/dev/null; then
+              echo "Found orphaned S3 bucket $BUCKET_NAME, cleaning up..."
+              aws s3 rm s3://$BUCKET_NAME --recursive || echo "Bucket cleanup failed or empty"
+              aws s3api delete-bucket --bucket "$BUCKET_NAME" || echo "Bucket deletion failed"
+            fi
+            
+            echo "Attempting CDK bootstrap..."
+            npx cdk bootstrap --require-approval never
+          fi
+        env:
+          AWS_DEFAULT_REGION: ${{ secrets.AWS_REGION }}
+          ENVIRONMENT: ${{ github.event.inputs.environment }}
+          COST_LEVEL: ${{ github.event.inputs.cost_level }}
+      
+      - name: CDK Diff
+        if: github.event.inputs.action == 'diff'
+        run: |
+          cd iac
+          echo "=== Configuration Summary ==="
+          echo "Environment: ${{ github.event.inputs.environment }}"
+          echo "Cost Level: ${{ github.event.inputs.cost_level }}"
+          echo "Stack Name: ${{ github.event.inputs.environment }}-NetworkStack"
+          echo "========================="
+          npx cdk diff ${{ github.event.inputs.environment }}-NetworkStack \
+            --app "node bin/network.js" \
+            --context environment=${{ github.event.inputs.environment }} \
+            --context costLevel=${{ github.event.inputs.cost_level }}
+        env:
+          AWS_DEFAULT_REGION: ${{ secrets.AWS_REGION }}
+          ENVIRONMENT: ${{ github.event.inputs.environment }}
+          COST_LEVEL: ${{ github.event.inputs.cost_level }}
+      
+      - name: Deploy Network Stack
+        if: github.event.inputs.action == 'deploy'
+        run: |
+          cd iac
+          echo "=== Configuration Summary ==="
+          echo "Environment: ${{ github.event.inputs.environment }}"
+          echo "Cost Level: ${{ github.event.inputs.cost_level }}"
+          echo "Stack Name: ${{ github.event.inputs.environment }}-NetworkStack"
+          echo "========================="
+          npx cdk deploy ${{ github.event.inputs.environment }}-NetworkStack \
+            --app "node bin/network.js" \
+            --require-approval never \
+            --context environment=${{ github.event.inputs.environment }} \
+            --context costLevel=${{ github.event.inputs.cost_level }} \
+            --outputs-file network-outputs.json \
+            --no-version-reporting
+        env:
+          AWS_DEFAULT_REGION: ${{ secrets.AWS_REGION }}
+          ENVIRONMENT: ${{ github.event.inputs.environment }}
+          COST_LEVEL: ${{ github.event.inputs.cost_level }}
+      
+      - name: Destroy Network Stack
+        if: github.event.inputs.action == 'destroy'
+        run: |
+          cd iac
+          echo "=== Configuration Summary ==="
+          echo "Environment: ${{ github.event.inputs.environment }}"
+          echo "Cost Level: ${{ github.event.inputs.cost_level }}"
+          echo "Stack Name: ${{ github.event.inputs.environment }}-NetworkStack"
+          echo "========================="
+          npx cdk destroy ${{ github.event.inputs.environment }}-NetworkStack \
+            --app "node bin/network.js" \
+            --force \
+            --context environment=${{ github.event.inputs.environment }} \
+            --context costLevel=${{ github.event.inputs.cost_level }} \
+            --no-version-reporting
+        env:
+          AWS_DEFAULT_REGION: ${{ secrets.AWS_REGION }}
+          ENVIRONMENT: ${{ github.event.inputs.environment }}
+          COST_LEVEL: ${{ github.event.inputs.cost_level }}
+      
+      - name: Upload outputs as artifact
+        if: github.event.inputs.action == 'deploy' && always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: network-stack-outputs-${{ github.event.inputs.environment }}
+          path: |
+            iac/network-outputs.json
+            iac/cdk.out/
+          retention-days: 30
+      
+      - name: Output deployment summary
+        if: success()
+        run: |
+          echo "Network Stack deployment completed successfully!"
+          echo "Environment: ${{ github.event.inputs.environment }}"
+          echo "Cost Level: ${{ github.event.inputs.cost_level }}"
+          echo "Action performed: ${{ github.event.inputs.action }}"
+          echo "Stack name: ${{ github.event.inputs.environment }}-NetworkStack"
+          echo "AWS Region: ${{ secrets.AWS_REGION }}" 
