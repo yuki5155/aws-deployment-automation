@@ -74,9 +74,48 @@ jobs:
           npm run build
           echo "=== Build completed ==="
           
-          echo "=== Verification ==="
+          echo "=== Detailed Verification ==="
+          echo "Current working directory: $(pwd)"
+          echo "Directory contents:"
+          ls -la
+          
+          echo "=== bin directory ==="
+          ls -la bin/ || echo "bin directory not found"
+          
+          echo "=== lib directory ==="
+          ls -la lib/ || echo "lib directory not found"
+          
+          echo "=== dist directory ==="
+          ls -la dist/ || echo "dist directory not found"
+          if [ -d dist ]; then
+            echo "=== dist/bin directory ==="
+            ls -la dist/bin/ || echo "dist/bin directory not found"
+            echo "=== dist/lib directory ==="
+            ls -la dist/lib/ || echo "dist/lib directory not found"
+          fi
+          
+          echo "=== File existence checks ==="
           test -f bin/network.js && echo "✓ bin/network.js exists" || echo "✗ bin/network.js missing"
           test -f lib/network-stack.js && echo "✓ lib/network-stack.js exists" || echo "✗ lib/network-stack.js missing"
+          test -f dist/bin/network.js && echo "✓ dist/bin/network.js exists" || echo "✗ dist/bin/network.js missing"
+          test -f dist/lib/network-stack.js && echo "✓ dist/lib/network-stack.js exists" || echo "✗ dist/lib/network-stack.js missing"
+          
+          echo "=== Manual copy if needed ==="
+          if [ ! -f lib/network-stack.js ] && [ -f dist/lib/network-stack.js ]; then
+            echo "Manually copying dist/lib/network-stack.js to lib/"
+            cp dist/lib/network-stack.js lib/
+            cp dist/lib/network-stack.d.ts lib/
+          fi
+          
+          if [ ! -f bin/network.js ] && [ -f dist/bin/network.js ]; then
+            echo "Manually copying dist/bin/network.js to bin/"
+            cp dist/bin/network.js bin/
+            cp dist/bin/network.d.ts bin/
+          fi
+          
+          echo "=== Final verification ==="
+          test -f bin/network.js && echo "✓ bin/network.js ready" || echo "✗ bin/network.js still missing"
+          test -f lib/network-stack.js && echo "✓ lib/network-stack.js ready" || echo "✗ lib/network-stack.js still missing"
         env:
           ENVIRONMENT: ${{ github.event.inputs.environment }}
           COST_LEVEL: ${{ github.event.inputs.cost_level }}
