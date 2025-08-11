@@ -98,6 +98,18 @@ aws cloudformation describe-stacks \
 - **RoleArn**: GitHub SecretsのAWS_ROLE_TO_ASSUMEに設定
 - **ConfigurationInstructions**: 設定手順の詳細
 
+#### 補足: AWS_ROLE_TO_ASSUME の取得元
+
+- `AWS_ROLE_TO_ASSUME` には、CloudFormationの出力 `RoleArn` の値（IAMロールARN）を設定してください。
+- 参考として、テンプレートの `Outputs` 抜粋は次のとおりです。
+
+```yaml
+Outputs:
+  RoleArn:
+    Description: 'GitHub Actions用IAMロールのARN'
+    Value: !GetAtt GitHubActionsRole.Arn
+```
+
 > 📝 CloudFormationテンプレートの詳細については、[iac/cloudformation/README.md](iac/cloudformation/README.md) を参照してください。
 
 ### 3. GitHub Secrets設定
