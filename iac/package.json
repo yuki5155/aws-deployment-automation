@@ -7,7 +7,7 @@
   },
   "scripts": {
     "build": "tsc && npm run copy-files",
-    "copy-files": "mkdir -p bin lib && (test -d dist/bin && cp -f dist/bin/*.js dist/bin/*.d.ts bin/ || echo 'No bin files to copy') && (test -d dist/lib && cp -f dist/lib/*.js dist/lib/*.d.ts lib/ || echo 'No lib files to copy')",
+    "copy-files": "mkdir -p bin lib && (test -d dist/bin && cp -f dist/bin/*.js dist/bin/*.d.ts bin/ 2>/dev/null || echo 'No bin files to copy') && (test -d dist/lib && cp -f dist/lib/*.js dist/lib/*.d.ts lib/ 2>/dev/null || echo 'No lib files to copy') && echo 'Copy completed. Checking files:' && ls -la bin/ && ls -la lib/",
     "build:verbose": "tsc --listFiles --diagnostics && npm run copy-files",
     "clean": "rm -rf dist bin/*.js bin/*.d.ts lib/*.js lib/*.d.ts",
     "watch": "tsc -w",

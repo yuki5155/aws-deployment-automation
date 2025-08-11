@@ -43,6 +43,10 @@ function loadNetworkStack() {
     path.resolve('lib', 'network-stack'),
     path.join(__dirname, '..', 'lib', 'network-stack'),
     path.resolve(__dirname, '..', 'lib', 'network-stack'),
+    // distディレクトリからも直接読み込みを試す
+    './dist/lib/network-stack',
+    path.resolve('dist', 'lib', 'network-stack'),
+    path.join(__dirname, '..', 'dist', 'lib', 'network-stack'),
   ];
 
   for (const networkStackPath of possiblePaths) {
@@ -76,6 +80,18 @@ function loadNetworkStack() {
     }
   } catch (error) {
     console.log(`Final attempt failed:`, (error as Error).message);
+  }
+
+  // 最後の最後: distディレクトリから直接読み込み
+  try {
+    const distPath = path.join(__dirname, '..', 'dist', 'lib', 'network-stack.js');
+    console.log(`Final attempt with dist path: ${distPath}`);
+    if (fs.existsSync(distPath)) {
+      const { NetworkStack } = require(distPath);
+      return NetworkStack;
+    }
+  } catch (error) {
+    console.log(`Dist attempt failed:`, (error as Error).message);
   }
 
   throw new Error('NetworkStack module could not be loaded from any expected path');
