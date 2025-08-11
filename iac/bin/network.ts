@@ -42,26 +42,40 @@ function loadNetworkStack() {
     './lib/network-stack',
     path.resolve('lib', 'network-stack'),
     path.join(__dirname, '..', 'lib', 'network-stack'),
+    path.resolve(__dirname, '..', 'lib', 'network-stack'),
   ];
 
   for (const networkStackPath of possiblePaths) {
     console.log(`Trying to load: ${networkStackPath}`);
     
     try {
-      // ファイルの存在確認
+      // まず require.resolve を使って確実にパスを解決
       const jsPath = networkStackPath.endsWith('.js') ? networkStackPath : `${networkStackPath}.js`;
       const resolvedPath = path.resolve(jsPath);
       
       if (fs.existsSync(resolvedPath)) {
         console.log(`Found file: ${resolvedPath}`);
-        const { NetworkStack } = require(networkStackPath);
+        // 確実に絶対パスでrequire
+        const { NetworkStack } = require(resolvedPath);
         return NetworkStack;
       } else {
         console.log(`File not found: ${resolvedPath}`);
       }
     } catch (error) {
-      console.log(`Error loading ${networkStackPath}:`, error.message);
+      console.log(`Error loading ${networkStackPath}:`, (error as Error).message);
     }
+  }
+
+  // 最後の手段: 絶対パスで直接読み込み
+  try {
+    const absolutePath = path.join(__dirname, '..', 'lib', 'network-stack.js');
+    console.log(`Final attempt with absolute path: ${absolutePath}`);
+    if (fs.existsSync(absolutePath)) {
+      const { NetworkStack } = require(absolutePath);
+      return NetworkStack;
+    }
+  } catch (error) {
+    console.log(`Final attempt failed:`, (error as Error).message);
   }
 
   throw new Error('NetworkStack module could not be loaded from any expected path');
