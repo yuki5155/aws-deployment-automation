@@ -20,13 +20,16 @@ console.log(`Environment: ${environment}`);
 console.log(`Cost Level: ${costLevel}`);
 console.log(`Stack Name: ${stackName}`);
 
-// 複数のパスを試して確実にモジュールを読み込み
+// より確実なモジュール読み込み
 function loadNetworkStack() {
+  // まず現在のworking directoryから相対パスで試す
+  const relativePath = './lib/network-stack';
+  const absolutePath = path.resolve(process.cwd(), 'lib', 'network-stack');
+  
   const possiblePaths = [
+    relativePath,
+    absolutePath,
     path.join(__dirname, '..', 'lib', 'network-stack'),
-    path.join(__dirname, '..', 'lib', 'network-stack.js'),
-    path.join(process.cwd(), 'lib', 'network-stack'),
-    path.join(process.cwd(), 'lib', 'network-stack.js'),
   ];
 
   console.log('Current working directory:', process.cwd());
@@ -38,12 +41,14 @@ function loadNetworkStack() {
     try {
       // ファイルの存在確認
       const jsPath = networkStackPath.endsWith('.js') ? networkStackPath : `${networkStackPath}.js`;
-      if (fs.existsSync(jsPath)) {
-        console.log(`Found file: ${jsPath}`);
+      const resolvedPath = path.resolve(jsPath);
+      
+      if (fs.existsSync(resolvedPath)) {
+        console.log(`Found file: ${resolvedPath}`);
         const { NetworkStack } = require(networkStackPath);
         return NetworkStack;
       } else {
-        console.log(`File not found: ${jsPath}`);
+        console.log(`File not found: ${resolvedPath}`);
       }
     } catch (error) {
       console.log(`Error loading ${networkStackPath}:`, error.message);

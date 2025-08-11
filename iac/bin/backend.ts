@@ -33,13 +33,16 @@ console.log(`CPU: ${cpu}`);
 console.log(`Memory: ${memory}`);
 console.log(`Desired Count: ${desiredCount}`);
 
-// 複数のパスを試して確実にモジュールを読み込み
+// より確実なモジュール読み込み
 function loadBackendStack() {
+  // まず現在のworking directoryから相対パスで試す
+  const relativePath = './lib/backend-stack';
+  const absolutePath = path.resolve(process.cwd(), 'lib', 'backend-stack');
+  
   const possiblePaths = [
+    relativePath,
+    absolutePath,
     path.join(__dirname, '..', 'lib', 'backend-stack'),
-    path.join(__dirname, '..', 'lib', 'backend-stack.js'),
-    path.join(process.cwd(), 'lib', 'backend-stack'),
-    path.join(process.cwd(), 'lib', 'backend-stack.js'),
   ];
 
   console.log('Current working directory:', process.cwd());
@@ -51,12 +54,14 @@ function loadBackendStack() {
     try {
       // ファイルの存在確認
       const jsPath = backendStackPath.endsWith('.js') ? backendStackPath : `${backendStackPath}.js`;
-      if (fs.existsSync(jsPath)) {
-        console.log(`Found file: ${jsPath}`);
+      const resolvedPath = path.resolve(jsPath);
+      
+      if (fs.existsSync(resolvedPath)) {
+        console.log(`Found file: ${resolvedPath}`);
         const { BackendStack } = require(backendStackPath);
         return BackendStack;
       } else {
-        console.log(`File not found: ${jsPath}`);
+        console.log(`File not found: ${resolvedPath}`);
       }
     } catch (error) {
       console.log(`Error loading ${backendStackPath}:`, error.message);
