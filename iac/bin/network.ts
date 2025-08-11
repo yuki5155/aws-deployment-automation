@@ -23,10 +23,17 @@ console.log(`Stack Name: ${stackName}`);
 // 複数のパスを試して確実にモジュールを読み込み
 function loadNetworkStack() {
   const possiblePaths = [
+    // GitHub Actions環境用 (dist/bin/network.jsから実行)
     path.join(__dirname, '..', 'lib', 'network-stack'),
     path.join(__dirname, '..', 'lib', 'network-stack.js'),
+    // ローカル環境用 (bin/network.jsから実行)
+    path.join(__dirname, '..', 'lib', 'network-stack'),
+    path.join(__dirname, '..', 'lib', 'network-stack.js'),
+    // 直接パス
     path.join(process.cwd(), 'lib', 'network-stack'),
     path.join(process.cwd(), 'lib', 'network-stack.js'),
+    path.join(process.cwd(), 'dist', 'lib', 'network-stack'),
+    path.join(process.cwd(), 'dist', 'lib', 'network-stack.js'),
   ];
 
   console.log('Current working directory:', process.cwd());
