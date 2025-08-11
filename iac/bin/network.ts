@@ -3,20 +3,6 @@ import * as cdk from 'aws-cdk-lib';
 import * as path from 'path';
 import * as fs from 'fs';
 
-// まず適切なworking directoryに移動
-const currentDir = process.cwd();
-const expectedIacDir = path.resolve(__dirname, '..');
-
-console.log('Initial working directory:', currentDir);
-console.log('Expected iac directory:', expectedIacDir);
-
-// iacディレクトリに移動（bin/からiac/へ）
-if (currentDir !== expectedIacDir) {
-  console.log(`Changing working directory to: ${expectedIacDir}`);
-  process.chdir(expectedIacDir);
-  console.log('New working directory:', process.cwd());
-}
-
 const app = new cdk.App();
 
 // 環境変数またはコンテキストから環境を取得（デフォルトはdev）
@@ -30,68 +16,38 @@ if (!validCostLevels.includes(costLevel)) {
   throw new Error(`Invalid costLevel: ${costLevel}. Valid options are: ${validCostLevels.join(', ')}`);
 }
 
-console.log('=========================');
 console.log(`Environment: ${environment}`);
 console.log(`Cost Level: ${costLevel}`);
 console.log(`Stack Name: ${stackName}`);
 
-// より確実なモジュール読み込み
+// 複数のパスを試して確実にモジュールを読み込み
 function loadNetworkStack() {
-  // working directoryが正しく設定されているはずなので、相対パスを優先
   const possiblePaths = [
-    './lib/network-stack',
-    path.resolve('lib', 'network-stack'),
     path.join(__dirname, '..', 'lib', 'network-stack'),
-    path.resolve(__dirname, '..', 'lib', 'network-stack'),
-    // distディレクトリからも直接読み込みを試す
-    './dist/lib/network-stack',
-    path.resolve('dist', 'lib', 'network-stack'),
-    path.join(__dirname, '..', 'dist', 'lib', 'network-stack'),
+    path.join(__dirname, '..', 'lib', 'network-stack.js'),
+    path.join(process.cwd(), 'lib', 'network-stack'),
+    path.join(process.cwd(), 'lib', 'network-stack.js'),
   ];
+
+  console.log('Current working directory:', process.cwd());
+  console.log('__dirname:', __dirname);
 
   for (const networkStackPath of possiblePaths) {
     console.log(`Trying to load: ${networkStackPath}`);
     
     try {
-      // まず require.resolve を使って確実にパスを解決
+      // ファイルの存在確認
       const jsPath = networkStackPath.endsWith('.js') ? networkStackPath : `${networkStackPath}.js`;
-      const resolvedPath = path.resolve(jsPath);
-      
-      if (fs.existsSync(resolvedPath)) {
-        console.log(`Found file: ${resolvedPath}`);
-        // 確実に絶対パスでrequire
-        const { NetworkStack } = require(resolvedPath);
+      if (fs.existsSync(jsPath)) {
+        console.log(`Found file: ${jsPath}`);
+        const { NetworkStack } = require(networkStackPath);
         return NetworkStack;
       } else {
-        console.log(`File not found: ${resolvedPath}`);
+        console.log(`File not found: ${jsPath}`);
       }
     } catch (error) {
       console.log(`Error loading ${networkStackPath}:`, (error as Error).message);
     }
-  }
-
-  // 最後の手段: 絶対パスで直接読み込み
-  try {
-    const absolutePath = path.join(__dirname, '..', 'lib', 'network-stack.js');
-    console.log(`Final attempt with absolute path: ${absolutePath}`);
-    if (fs.existsSync(absolutePath)) {
-      const { NetworkStack } = require(absolutePath);
-      return NetworkStack;
-    }
-  } catch (error) {
-    console.log(`Final attempt failed:`, (error as Error).message);
-  }
-
-  // 最後の最後: distディレクトリから直接読み込み
-  try {
-    const distPath = path.join(__dirname, '..', 'dist', 'lib', 'network-stack.js');
-    console.log(`Final attempt with dist path: ${distPath}`);
-    if (fs.existsSync(distPath)) {
-      const { NetworkStack } = require(distPath);
-      return NetworkStack;
-    }
-  } catch (error) {
-    console.log(`Dist attempt failed:`, (error as Error).message);
   }
 
   throw new Error('NetworkStack module could not be loaded from any expected path');
@@ -126,6 +82,6 @@ try {
 
   console.log(`Successfully created ${stackName} with cost level: ${costLevel}`);
 } catch (error) {
-  console.error('Failed to create NetworkStack:', error.message);
+  console.error('Failed to create NetworkStack:', (error as Error).message);
   process.exit(1);
 } 
