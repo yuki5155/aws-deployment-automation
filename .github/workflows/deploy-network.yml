@@ -69,25 +69,69 @@ jobs:
       - name: Build CDK project
         run: |
           cd iac
-          echo "=== Building CDK project ==="
-          npm run clean
-          npm run build
-          echo "=== Build completed ==="
-          
-          echo "=== Verification ==="
-          echo "Current working directory: $(pwd)"
-          ls -la
-          echo "bin directory:"
-          ls -la bin/
-          echo "lib directory:"
-          ls -la lib/
-          
-          echo "=== File checks ==="
-          test -f bin/network.js && echo "✓ bin/network.js exists" || echo "✗ bin/network.js missing"
-          test -f lib/network-stack.js && echo "✓ lib/network-stack.js exists" || echo "✗ lib/network-stack.js missing"
+          echo "=== Starting build process ==="
+          # Clean previous build
+          npm run clean || rm -rf dist bin/*.js bin/*.d.ts lib/*.js lib/*.d.ts || true
+          echo "=== Clean completed ==="
+          echo "=== TypeScript configuration ==="
+          cat tsconfig.json
+          echo "=== Source files before build ==="
+          echo "bin/ contents:"
+          ls -la bin/ || echo "bin directory empty/missing"
+          echo "lib/ contents:"
+          ls -la lib/ || echo "lib directory empty/missing"
+          echo "=== Running TypeScript compilation ==="
+          npx tsc --listFiles --diagnostics 2>&1 | tail -20
+          echo "=== TypeScript compilation completed ==="
+          echo "=== Checking dist directory structure ==="
+          find dist -type f 2>/dev/null || echo "dist directory is empty or missing"
+          echo "=== Detailed dist directory contents ==="
+          ls -laR dist/ 2>/dev/null || echo "Cannot list dist directory"
+          echo "=== Specific file checks ==="
+          echo "Checking dist/bin/network.js:"
+          test -f dist/bin/network.js && echo "✓ EXISTS" || echo "✗ MISSING"
+          echo "Checking dist/lib/network-stack.js:"
+          test -f dist/lib/network-stack.js && echo "✓ EXISTS" || echo "✗ MISSING"
+          echo "=== Manual copy attempt ==="
+          if [ -f dist/bin/network.js ]; then
+            mkdir -p bin lib
+            cp dist/bin/* bin/ 2>/dev/null || echo "Failed to copy bin files"
+          fi
+          if [ -f dist/lib/network-stack.js ]; then
+            cp dist/lib/* lib/ 2>/dev/null || echo "Failed to copy lib files"
+          else
+            echo "❌ dist/lib/network-stack.js not found - investigating"
+            echo "All TypeScript files:"
+            find . -name "*.ts" -type f
+            echo "Trying direct compilation:"
+            npx tsc lib/network-stack.ts --outDir dist/lib --declaration
+            echo "After direct compilation:"
+            ls -la dist/lib/ 2>/dev/null || echo "Still no lib files"
+          fi
+          echo "=== Final verification ==="
+          echo "bin/ after copy:"
+          ls -la bin/ || echo "bin directory still empty"
+          echo "lib/ after copy:"
+          ls -la lib/ || echo "lib directory still empty"
         env:
           ENVIRONMENT: ${{ github.event.inputs.environment }}
           COST_LEVEL: ${{ github.event.inputs.cost_level }}
+      
+      - name: Debug - Post-build verification
+        run: |
+          cd iac
+          echo "=== Post-build working directory ==="
+          pwd
+          echo "=== Post-build - All files in lib/ ==="
+          ls -la lib/ || echo "lib directory missing"
+          echo "=== Post-build - All files in bin/ ==="
+          ls -la bin/ || echo "bin directory missing"
+          echo "=== Post-build - Check compiled files ==="
+          test -f lib/network-stack.js && echo "✓ lib/network-stack.js EXISTS" || echo "✗ lib/network-stack.js MISSING"
+          test -f bin/network.js && echo "✓ bin/network.js EXISTS" || echo "✗ bin/network.js MISSING"
+          echo "=== Post-build - File sizes ==="
+          wc -l lib/network-stack.js 2>/dev/null || echo "Cannot read lib/network-stack.js"
+          wc -l bin/network.js 2>/dev/null || echo "Cannot read bin/network.js"
       
       - name: CDK Bootstrap (if needed)
         run: |
@@ -142,7 +186,6 @@ jobs:
           echo "Stack Name: ${{ github.event.inputs.environment }}-NetworkStack"
           echo "========================="
           npx cdk diff ${{ github.event.inputs.environment }}-NetworkStack \
-            --app "node bin/network.js" \
             --context environment=${{ github.event.inputs.environment }} \
             --context costLevel=${{ github.event.inputs.cost_level }}
         env:
@@ -160,7 +203,6 @@ jobs:
           echo "Stack Name: ${{ github.event.inputs.environment }}-NetworkStack"
           echo "========================="
           npx cdk deploy ${{ github.event.inputs.environment }}-NetworkStack \
-            --app "node bin/network.js" \
             --require-approval never \
             --context environment=${{ github.event.inputs.environment }} \
             --context costLevel=${{ github.event.inputs.cost_level }} \
@@ -181,7 +223,6 @@ jobs:
           echo "Stack Name: ${{ github.event.inputs.environment }}-NetworkStack"
           echo "========================="
           npx cdk destroy ${{ github.event.inputs.environment }}-NetworkStack \
-            --app "node bin/network.js" \
             --force \
             --context environment=${{ github.event.inputs.environment }} \
             --context costLevel=${{ github.event.inputs.cost_level }} \
