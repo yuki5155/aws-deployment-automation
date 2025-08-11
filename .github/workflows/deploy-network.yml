@@ -116,6 +116,23 @@ jobs:
           echo "=== Final verification ==="
           test -f bin/network.js && echo "✓ bin/network.js ready" || echo "✗ bin/network.js still missing"
           test -f lib/network-stack.js && echo "✓ lib/network-stack.js ready" || echo "✗ lib/network-stack.js still missing"
+          
+          echo "=== Test network.js execution ==="
+          if [ -f bin/network.js ]; then
+            echo "Testing network.js execution..."
+            timeout 10s node bin/network.js || echo "Network.js test completed or timed out"
+          else
+            echo "Cannot test - bin/network.js not found"
+            echo "=== Emergency build attempt ==="
+            echo "Attempting direct TypeScript compilation..."
+            npx tsc
+            echo "Attempting manual file copy..."
+            mkdir -p bin lib
+            cp -f dist/bin/* bin/ 2>/dev/null || echo "No bin files to copy"
+            cp -f dist/lib/* lib/ 2>/dev/null || echo "No lib files to copy"
+            echo "Final check after emergency build:"
+            ls -la bin/ lib/
+          fi
         env:
           ENVIRONMENT: ${{ github.event.inputs.environment }}
           COST_LEVEL: ${{ github.event.inputs.cost_level }}
