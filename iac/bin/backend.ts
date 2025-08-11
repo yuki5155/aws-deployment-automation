@@ -3,6 +3,20 @@ import * as cdk from 'aws-cdk-lib';
 import * as path from 'path';
 import * as fs from 'fs';
 
+// まず適切なworking directoryに移動
+const currentDir = process.cwd();
+const expectedIacDir = path.resolve(__dirname, '..');
+
+console.log('Initial working directory:', currentDir);
+console.log('Expected iac directory:', expectedIacDir);
+
+// iacディレクトリに移動（bin/からiac/へ）
+if (currentDir !== expectedIacDir) {
+  console.log(`Changing working directory to: ${expectedIacDir}`);
+  process.chdir(expectedIacDir);
+  console.log('New working directory:', process.cwd());
+}
+
 const app = new cdk.App();
 
 // Context から設定を取得
@@ -23,6 +37,7 @@ if (!validCostLevels.includes(costLevel)) {
   throw new Error(`Invalid costLevel: ${costLevel}. Valid options are: ${validCostLevels.join(', ')}`);
 }
 
+console.log('=========================');
 console.log(`Environment: ${environment}`);
 console.log(`Cost Level: ${costLevel}`);
 console.log(`Stack Name: ${stackName}`);
@@ -35,18 +50,12 @@ console.log(`Desired Count: ${desiredCount}`);
 
 // より確実なモジュール読み込み
 function loadBackendStack() {
-  // まず現在のworking directoryから相対パスで試す
-  const relativePath = './lib/backend-stack';
-  const absolutePath = path.resolve(process.cwd(), 'lib', 'backend-stack');
-  
+  // working directoryが正しく設定されているはずなので、相対パスを優先
   const possiblePaths = [
-    relativePath,
-    absolutePath,
+    './lib/backend-stack',
+    path.resolve('lib', 'backend-stack'),
     path.join(__dirname, '..', 'lib', 'backend-stack'),
   ];
-
-  console.log('Current working directory:', process.cwd());
-  console.log('__dirname:', __dirname);
 
   for (const backendStackPath of possiblePaths) {
     console.log(`Trying to load: ${backendStackPath}`);
