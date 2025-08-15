@@ -200,7 +200,7 @@ export class BackendStack extends cdk.Stack {
 
       // Route53レコードを作成
       if (this.hostedZoneId) {
-        const hostedZone = route53.HostedZone.fromHostedZoneId(this, 'HostedZone', this.hostedZoneId);
+        const hostedZone = route53.HostedZone.fromHostedZoneId(this, 'RecordHostedZone', this.hostedZoneId);
         new route53.ARecord(this, 'BackendAliasRecord', {
           zone: hostedZone,
           recordName: props.domainName.split('.')[0], // サブドメイン部分を取得
@@ -287,7 +287,7 @@ export class BackendStack extends cdk.Stack {
     const rootDomain = domainParts.slice(-2).join('.');
     
     // Route53ホストゾーンを検索（fromLookupを使用）
-    const hostedZone = route53.HostedZone.fromLookup(this, 'HostedZone', {
+    const hostedZone = route53.HostedZone.fromLookup(this, 'SSLHostedZone', {
       domainName: rootDomain,
     });
 
