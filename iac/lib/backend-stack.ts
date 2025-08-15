@@ -8,7 +8,6 @@ import * as iam from 'aws-cdk-lib/aws-iam';
 import * as certificatemanager from 'aws-cdk-lib/aws-certificatemanager';
 import * as route53 from 'aws-cdk-lib/aws-route53';
 import * as route53targets from 'aws-cdk-lib/aws-route53-targets';
-import * as cr from 'aws-cdk-lib/custom-resources';
 import { Construct } from 'constructs';
 
 export interface BackendStackProps extends cdk.StackProps {
@@ -287,29 +286,19 @@ export class BackendStack extends cdk.Stack {
     const domainParts = domainName.split('.');
     const rootDomain = domainParts.slice(-2).join('.');
     
-    // Route53ホストゾーンを動的に検索
-    const hostedZoneLookup = new cr.AwsCustomResource(this, 'HostedZoneLookup', {
-      onCreate: {
-        service: 'Route53',
-        action: 'listHostedZonesByName',
-        parameters: {
-          DNSName: rootDomain
-        },
-        physicalResourceId: cr.PhysicalResourceId.of('HostedZoneLookup')
-      },
-      policy: cr.AwsCustomResourcePolicy.fromSdkCalls({
-        resources: cr.AwsCustomResourcePolicy.ANY_RESOURCE
-      })
+    // Route53ホストゾーンを検索（fromLookupを使用）
+    const hostedZone = route53.HostedZone.fromLookup(this, 'HostedZone', {
+      domainName: rootDomain,
     });
 
-    // SSL証明書を作成
+    // SSL証明書を作成（ホストゾーンを指定してDNS検証）
     const sslCertificate = new certificatemanager.Certificate(this, 'BackendCertificate', {
       domainName: domainName,
-      validation: certificatemanager.CertificateValidation.fromDns(),
+      validation: certificatemanager.CertificateValidation.fromDns(hostedZone),
     });
 
     this.certificateArn = sslCertificate.certificateArn;
-    this.hostedZoneId = hostedZoneLookup.getResponseField('HostedZones.0.Id');
+    this.hostedZoneId = hostedZone.hostedZoneId;
 
     console.log(`✅ Domain: ${domainName}`);
     console.log(`✅ Root domain: ${rootDomain}`);
