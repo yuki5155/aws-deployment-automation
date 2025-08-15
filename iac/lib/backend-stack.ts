@@ -134,7 +134,7 @@ export class BackendStack extends cdk.Stack {
         command: ['CMD-SHELL', `curl -f http://localhost:${containerPort}/health || exit 1`],
         interval: cdk.Duration.seconds(30),
         timeout: cdk.Duration.seconds(5),
-        retries: 3,
+        retries: 0,
         startPeriod: cdk.Duration.seconds(60),
       },
     });
@@ -165,8 +165,9 @@ export class BackendStack extends cdk.Stack {
         port: containerPort.toString(),
         healthyThresholdCount: 2,
         unhealthyThresholdCount: 5,
-        timeout: cdk.Duration.seconds(10),
-        interval: cdk.Duration.seconds(30),
+        timeout: cdk.Duration.seconds(30),
+        interval: cdk.Duration.seconds(60),
+        healthyHttpCodes: '200',
       },
     });
 
@@ -183,6 +184,10 @@ export class BackendStack extends cdk.Stack {
           : ec2.SubnetType.PRIVATE_WITH_EGRESS,
       },
       enableExecuteCommand: true,
+      minHealthyPercent: 0,
+      maxHealthyPercent: 100,
+      circuitBreaker: { rollback: false },
+      healthCheckGracePeriod: cdk.Duration.seconds(120),
     });
 
     // サービスをターゲットグループに関連付け
