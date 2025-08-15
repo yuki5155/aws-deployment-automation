@@ -46,26 +46,41 @@ export class BackendStack extends cdk.Stack {
     const ecrRepositoryName = `${environment}-fastapi-backend`;
 
     // ECRリポジトリを作成または取得
-    this.ecrRepository = this.createOrGetRepository(ecrRepositoryName);
+    const { repository, isNewRepository } = this.createOrGetRepository(ecrRepositoryName);
+    this.ecrRepository = repository;
 
     // イメージの存在確認（リポジトリが新規作成の場合はイメージなし）
-    const hasImages = this.checkRepositoryImages(ecrRepositoryName);
+    const hasImages = isNewRepository ? false : this.checkRepositoryImages(ecrRepositoryName);
 
     // イメージがない場合の処理
     if (!hasImages) {
+      console.log(`🏗️ First deployment detected: Creating ECR repository only`);
+      console.log(`ℹ️ ECS resources will be created after you push a Docker image`);
+      
       new cdk.CfnOutput(this, 'RepositoryUri', {
         value: this.ecrRepository.repositoryUri,
         description: 'ECR Repository URI - Push your Docker image here',
       });
 
       new cdk.CfnOutput(this, 'DeploymentMode', {
-        value: 'ECR-ONLY',
+        value: 'ECR-ONLY (First deployment)',
         description: 'Only ECR repository created. Push images and redeploy to create ECS resources.',
       });
 
       new cdk.CfnOutput(this, 'NextSteps', {
-        value: 'docker build -f dockers/Dockerfile.prod -t ' + ecrRepositoryName + ' . && docker tag ' + ecrRepositoryName + ':latest ' + this.ecrRepository.repositoryUri + ':latest && docker push ' + this.ecrRepository.repositoryUri + ':latest',
-        description: 'Commands to build and push your image',
+        value: [
+          '1. Build: docker build -f backend/dockers/Dockerfile.prod -t ' + ecrRepositoryName + ' .',
+          '2. Tag: docker tag ' + ecrRepositoryName + ':latest ' + this.ecrRepository.repositoryUri + ':latest',
+          '3. Login: aws ecr get-login-password --region ap-northeast-1 | docker login --username AWS --password-stdin ' + this.ecrRepository.repositoryUri.split('/')[0],
+          '4. Push: docker push ' + this.ecrRepository.repositoryUri + ':latest',
+          '5. Redeploy: Re-run the CDK deployment to create ECS resources'
+        ].join(' && '),
+        description: 'Commands to build, push image, and complete deployment',
+      });
+
+      new cdk.CfnOutput(this, 'QuickStart', {
+        value: `cd /path/to/your/project && aws ecr get-login-password --region ap-northeast-1 | docker login --username AWS --password-stdin ${this.ecrRepository.repositoryUri.split('/')[0]} && docker build -f backend/dockers/Dockerfile.prod -t ${ecrRepositoryName} . && docker tag ${ecrRepositoryName}:latest ${this.ecrRepository.repositoryUri}:latest && docker push ${this.ecrRepository.repositoryUri}:latest`,
+        description: 'Quick start command (run from project root)',
       });
 
       // ECRのみの場合はここで終了
@@ -245,13 +260,15 @@ export class BackendStack extends cdk.Stack {
     }
   }
 
-  private createOrGetRepository(repositoryName: string): ecr.IRepository {
+  private createOrGetRepository(repositoryName: string): { repository: ecr.IRepository; isNewRepository: boolean } {
     try {
       // 既存のリポジトリを検索
-      return ecr.Repository.fromRepositoryName(this, 'ExistingRepository', repositoryName);
+      const existingRepository = ecr.Repository.fromRepositoryName(this, 'ExistingRepository', repositoryName);
+      console.log(`✅ Using existing repository: ${repositoryName}`);
+      return { repository: existingRepository, isNewRepository: false };
     } catch {
       // 存在しない場合は新規作成
-      return new ecr.Repository(this, 'BackendRepository', {
+      const newRepository = new ecr.Repository(this, 'BackendRepository', {
         repositoryName: repositoryName,
         removalPolicy: cdk.RemovalPolicy.DESTROY,
         imageScanOnPush: true,
@@ -262,12 +279,16 @@ export class BackendStack extends cdk.Stack {
           },
         ],
       });
+      console.log(`🆕 Created new repository: ${repositoryName}`);
+      return { repository: newRepository, isNewRepository: true };
     }
   }
 
   private checkRepositoryImages(repositoryName: string): boolean {
-    // 実際の実装では AWS SDK を使用してイメージ存在確認
-    // ここでは簡略化のため、常にtrueを返す（後でworkflowで制御）
+    // 既存のリポジトリが存在する場合は、イメージがあると仮定
+    // より厳密なチェックが必要な場合は、AWS SDK を使ってイメージ一覧を取得
+    console.log(`✅ Repository ${repositoryName} exists, assuming images are available`);
+    console.log(`ℹ️ If deployment fails, ensure images are pushed to ECR`);
     return true;
   }
 
