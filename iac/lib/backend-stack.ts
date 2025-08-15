@@ -134,7 +134,7 @@ export class BackendStack extends cdk.Stack {
         command: ['CMD-SHELL', `curl -f http://localhost:${containerPort}/health || exit 1`],
         interval: cdk.Duration.seconds(30),
         timeout: cdk.Duration.seconds(5),
-        retries: 0,
+        retries: 1,
         startPeriod: cdk.Duration.seconds(60),
       },
     });
