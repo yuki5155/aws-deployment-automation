@@ -344,32 +344,15 @@ jobs:
             echo "ℹ️ ECR repository will be created for future application deployments"
           fi
           
-          # Deploy with retries
-          RETRY_COUNT=0
-          MAX_RETRIES=3
+          # Deploy without retries
+          echo "Deploy attempt 1/1"
           
-          while [ $RETRY_COUNT -lt $MAX_RETRIES ]; do
-            echo "Deploy attempt $((RETRY_COUNT + 1))/$MAX_RETRIES"
-            
-            if npx cdk deploy ${{ github.event.inputs.environment }}-BackendStack \
-              --app "node bin/backend.js" \
-              --require-approval never \
-              $CONTEXTS \
-              --outputs-file backend-outputs.json \
-              --no-version-reporting; then
-              echo "✅ Deployment successful!"
-              break
-            else
-              RETRY_COUNT=$((RETRY_COUNT + 1))
-              if [ $RETRY_COUNT -lt $MAX_RETRIES ]; then
-                echo "⚠️ Deployment failed, retrying in 30 seconds..."
-                sleep 30
-              else
-                echo "❌ Deployment failed after $MAX_RETRIES attempts"
-                exit 1
-              fi
-            fi
-          done
+          npx cdk deploy ${{ github.event.inputs.environment }}-BackendStack \
+            --app "node bin/backend.js" \
+            --require-approval never \
+            $CONTEXTS \
+            --outputs-file backend-outputs.json \
+            --no-version-reporting
           
           echo "=== Deployment completed ==="
           if [ -f backend-outputs.json ]; then
@@ -526,89 +509,22 @@ jobs:
           
           echo "=== Destroying Backend Stack ==="
           
-          # Destroy with retries and better error handling
-          RETRY_COUNT=0
-          MAX_RETRIES=3
+          # Destroy without retries
+          echo "Destroy attempt 1/1"
           
-          while [ $RETRY_COUNT -lt $MAX_RETRIES ]; do
-            echo "Destroy attempt $((RETRY_COUNT + 1))/$MAX_RETRIES"
-            
-            # Set longer timeouts for destroy operation
-            export CDK_DESTROY_TIMEOUT=1800  # 30 minutes
-            
-            if timeout 2000 npx cdk destroy ${{ github.event.inputs.environment }}-BackendStack \
-              --app "node bin/backend.js" \
-              --force \
-              --context environment=${{ github.event.inputs.environment }} \
-              --context costLevel=standard \
-              --context domainName=${{ secrets.BACKEND_DOMAIN_NAME }} \
-              --context containerPort=${{ github.event.inputs.container_port || 8000 }} \
-              --no-version-reporting; then
-              echo "✅ Stack destroyed successfully!"
-              break
-            else
-              DESTROY_EXIT_CODE=$?
-              echo "❌ Destroy failed with exit code: $DESTROY_EXIT_CODE"
-              
-              RETRY_COUNT=$((RETRY_COUNT + 1))
-              
-              if [ $RETRY_COUNT -lt $MAX_RETRIES ]; then
-                echo "⚠️ Destroy failed, analyzing resources and retrying in 90 seconds..."
-                
-                # Show remaining resources for debugging
-                echo "=== Checking remaining resources ==="
-                if aws cloudformation describe-stack-resources --stack-name $STACK_NAME 2>/dev/null; then
-                  echo "Stack still exists, checking problematic resources..."
-                  
-                  # Check for deletion-protected resources
-                  aws cloudformation describe-stack-events --stack-name $STACK_NAME --query 'StackEvents[?ResourceStatus==`DELETE_FAILED`].[LogicalResourceId,ResourceStatusReason]' --output table 2>/dev/null || echo "No recent delete failures found"
-                  
-                  # Check for resources with dependencies
-                  aws cloudformation describe-stack-resources --stack-name $STACK_NAME --query 'StackResources[?ResourceStatus==`DELETE_FAILED`].[LogicalResourceId,ResourceType,ResourceStatusReason]' --output table 2>/dev/null || echo "No failed resources found"
-                  
-                else
-                  echo "Stack not found or already deleted"
-                fi
-                
-                # Force cleanup of specific problematic resources
-                echo "=== Force cleanup attempt ==="
-                
-                # Try to clean up remaining ECS resources
-                if aws ecs describe-clusters --clusters $CLUSTER_NAME >/dev/null 2>&1; then
-                  echo "Cluster still exists, attempting force cleanup..."
-                  aws ecs delete-cluster --cluster $CLUSTER_NAME 2>/dev/null || echo "Cluster deletion failed"
-                fi
-                
-                sleep 90
-              else
-                echo "❌ Destroy failed after $MAX_RETRIES attempts"
-                echo "Manual cleanup may be required"
-                
-                # Final resource status check
-                echo "=== Final resource status check ==="
-                if aws cloudformation describe-stack-resources --stack-name $STACK_NAME 2>/dev/null; then
-                  echo "📋 Remaining resources in stack:"
-                  aws cloudformation describe-stack-resources --stack-name $STACK_NAME --query 'StackResources[].[LogicalResourceId,ResourceType,ResourceStatus]' --output table
-                  
-                  echo "📋 Recent stack events:"
-                  aws cloudformation describe-stack-events --stack-name $STACK_NAME --max-items 20 --query 'StackEvents[].[Timestamp,LogicalResourceId,ResourceStatus,ResourceStatusReason]' --output table
-                else
-                  echo "Stack appears to be deleted successfully"
-                fi
-                
-                # Don't exit with error code if stack is actually gone
-                if aws cloudformation describe-stacks --stack-name $STACK_NAME >/dev/null 2>&1; then
-                  echo "Stack still exists - manual cleanup required"
-                  exit 1
-                else
-                  echo "Stack successfully deleted despite errors"
-                  break
-                fi
-              fi
-            fi
-          done
+          # Set longer timeouts for destroy operation
+          export CDK_DESTROY_TIMEOUT=1800  # 30 minutes
           
-          echo "🗑️ Stack destroy process completed"
+          timeout 2000 npx cdk destroy ${{ github.event.inputs.environment }}-BackendStack \
+            --app "node bin/backend.js" \
+            --force \
+            --context environment=${{ github.event.inputs.environment }} \
+            --context costLevel=standard \
+            --context domainName=${{ secrets.BACKEND_DOMAIN_NAME }} \
+            --context containerPort=${{ github.event.inputs.container_port || 8000 }} \
+            --no-version-reporting
+          
+          echo "✅ Stack destroy process completed"
         env:
           AWS_DEFAULT_REGION: ${{ secrets.AWS_REGION }}
           ENVIRONMENT: ${{ github.event.inputs.environment }}
