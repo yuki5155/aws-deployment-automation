@@ -26,7 +26,7 @@ export class BackendStack extends cdk.Stack {
   public readonly service?: ecs.FargateService;
   public readonly loadBalancer?: elbv2.ApplicationLoadBalancer;
   private certificateArn?: string;
-  private hostedZoneId?: string;
+  private hostedZone?: route53.IHostedZone;
 
   constructor(scope: Construct, id: string, props: BackendStackProps) {
     super(scope, id, props);
@@ -199,8 +199,8 @@ export class BackendStack extends cdk.Stack {
       });
 
       // Route53レコードを作成
-      if (this.hostedZoneId) {
-        const hostedZone = route53.HostedZone.fromHostedZoneId(this, 'RecordHostedZone', this.hostedZoneId);
+      if (this.hostedZone) {
+        const hostedZone = this.hostedZone;
         new route53.ARecord(this, 'BackendAliasRecord', {
           zone: hostedZone,
           recordName: props.domainName.split('.')[0], // サブドメイン部分を取得
@@ -287,18 +287,17 @@ export class BackendStack extends cdk.Stack {
     const rootDomain = domainParts.slice(-2).join('.');
     
     // Route53ホストゾーンを検索（fromLookupを使用）
-    const hostedZone = route53.HostedZone.fromLookup(this, 'SSLHostedZone', {
+    this.hostedZone = route53.HostedZone.fromLookup(this, 'SSLHostedZone', {
       domainName: rootDomain,
     });
 
     // SSL証明書を作成（ホストゾーンを指定してDNS検証）
     const sslCertificate = new certificatemanager.Certificate(this, 'BackendCertificate', {
       domainName: domainName,
-      validation: certificatemanager.CertificateValidation.fromDns(hostedZone),
+      validation: certificatemanager.CertificateValidation.fromDns(this.hostedZone),
     });
 
     this.certificateArn = sslCertificate.certificateArn;
-    this.hostedZoneId = hostedZone.hostedZoneId;
 
     console.log(`✅ Domain: ${domainName}`);
     console.log(`✅ Root domain: ${rootDomain}`);
