@@ -274,7 +274,8 @@ jobs:
             --context environment=${{ github.event.inputs.environment }} \
             --context costLevel=standard \
             --context domainName=${{ secrets.BACKEND_DOMAIN_NAME }} \
-            --context containerPort=${{ github.event.inputs.container_port || 8000 }}
+            --context containerPort=${{ github.event.inputs.container_port || 8000 }} \
+            --context repositoryExists=false
           
           echo "=== Plan completed ==="
         env:
@@ -292,6 +293,7 @@ jobs:
             --context costLevel=standard \
             --context domainName=${{ secrets.BACKEND_DOMAIN_NAME }} \
             --context containerPort=${{ github.event.inputs.container_port || 8000 }} \
+            --context repositoryExists=false \
             --no-version-reporting || true
           
           echo "=== Diff completed ==="
@@ -331,7 +333,7 @@ jobs:
           echo "=== Deploying Backend Stack ==="
           
           # Prepare context parameters
-          CONTEXTS="--context environment=${{ github.event.inputs.environment }} --context costLevel=standard --context domainName=${{ secrets.BACKEND_DOMAIN_NAME }} --context containerPort=${{ github.event.inputs.container_port || 8000 }}"
+          CONTEXTS="--context environment=${{ github.event.inputs.environment }} --context costLevel=standard --context domainName=${{ secrets.BACKEND_DOMAIN_NAME }} --context containerPort=${{ github.event.inputs.container_port || 8000 }} --context repositoryExists=${{ needs.push-to-ecr.outputs.repository-exists }}"
           
           echo "Context parameters: $CONTEXTS"
           echo "🔍 Automatic certificate and hosted zone detection enabled"
@@ -522,6 +524,7 @@ jobs:
             --context costLevel=standard \
             --context domainName=${{ secrets.BACKEND_DOMAIN_NAME }} \
             --context containerPort=${{ github.event.inputs.container_port || 8000 }} \
+            --context repositoryExists=false \
             --no-version-reporting
           
           echo "✅ Stack destroy process completed"

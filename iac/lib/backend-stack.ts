@@ -261,13 +261,17 @@ export class BackendStack extends cdk.Stack {
   }
 
   private createOrGetRepository(repositoryName: string): { repository: ecr.IRepository; isNewRepository: boolean } {
-    try {
-      // 既存のリポジトリを検索
+    // 環境変数やコンテキストから既存リポジトリの存在状況を判定
+    // GitHub Actionsで事前にチェックした結果を使用
+    const repositoryExists = this.node.tryGetContext('repositoryExists');
+    
+    if (repositoryExists === 'true') {
+      // 既存のリポジトリを使用
       const existingRepository = ecr.Repository.fromRepositoryName(this, 'ExistingRepository', repositoryName);
       console.log(`✅ Using existing repository: ${repositoryName}`);
       return { repository: existingRepository, isNewRepository: false };
-    } catch {
-      // 存在しない場合は新規作成
+    } else {
+      // 新規作成
       const newRepository = new ecr.Repository(this, 'BackendRepository', {
         repositoryName: repositoryName,
         removalPolicy: cdk.RemovalPolicy.DESTROY,
