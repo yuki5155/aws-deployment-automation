@@ -23,7 +23,13 @@ const app = new cdk.App();
 const environment = app.node.tryGetContext('environment') || process.env.ENVIRONMENT || 'dev';
 const costLevel = app.node.tryGetContext('costLevel') || process.env.COST_LEVEL || 'standard';
 const domainName = app.node.tryGetContext('domainName') || process.env.DOMAIN_NAME;
-const containerPort = app.node.tryGetContext('containerPort') || (process.env.CONTAINER_PORT ? parseInt(process.env.CONTAINER_PORT) : 8000);
+const containerPort = (() => {
+  const contextPort = app.node.tryGetContext('containerPort');
+  if (contextPort !== undefined) {
+    return typeof contextPort === 'number' ? contextPort : parseInt(contextPort.toString());
+  }
+  return process.env.CONTAINER_PORT ? parseInt(process.env.CONTAINER_PORT) : 8000;
+})();
 const imageTag = process.env.IMAGE_TAG || 'latest';
 const cpu = process.env.CPU ? parseInt(process.env.CPU) : 256;
 const memory = process.env.MEMORY ? parseInt(process.env.MEMORY) : 512;
