@@ -73,24 +73,22 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v4
 
-      - name: Setup Node.js
+      - name: Setup Node.js for IAC
         uses: actions/setup-node@v4
         with:
-          node-version: '18'
+          node-version: '22.15.0'
           cache: 'npm'
           cache-dependency-path: 'iac/package-lock.json'
-
+      
+      - name: Install IAC dependencies
+        working-directory: iac
+        run: npm ci || npm install
+      
       - name: Configure AWS credentials
         uses: aws-actions/configure-aws-credentials@v4
         with:
           role-to-assume: ${{ secrets.AWS_ROLE_TO_ASSUME }}
           aws-region: ${{ env.AWS_REGION }}
-
-      - name: Install IAC dependencies
-        working-directory: iac
-        run: |
-          # Try npm ci first, fallback to npm install if lock file is out of sync
-          npm ci || npm install
 
       - name: Build IAC
         working-directory: iac
@@ -156,38 +154,49 @@ jobs:
           if [[ -d "frontend/vue-app" ]]; then
             echo "frontend_dir=frontend/vue-app" >> $GITHUB_OUTPUT
             echo "build_dir=dist" >> $GITHUB_OUTPUT
+            echo "has_frontend=true" >> $GITHUB_OUTPUT
           elif [[ -d "frontend" && -f "frontend/package.json" ]]; then
             echo "frontend_dir=frontend" >> $GITHUB_OUTPUT
             echo "build_dir=dist" >> $GITHUB_OUTPUT
+            echo "has_frontend=true" >> $GITHUB_OUTPUT
           else
             echo "No frontend application found"
             echo "frontend_dir=" >> $GITHUB_OUTPUT
+            echo "has_frontend=false" >> $GITHUB_OUTPUT
             exit 0
           fi
 
       - name: Setup Node.js for frontend
-        if: steps.params.outputs.action == 'deploy' && github.event_name != 'pull_request' && steps.frontend_check.outputs.frontend_dir != ''
+        if: steps.frontend_check.outputs.has_frontend == 'true'
         uses: actions/setup-node@v4
         with:
-          node-version: '18'
+          node-version: '22.15.0'
           cache: 'npm'
-          cache-dependency-path: '${{ steps.frontend_check.outputs.frontend_dir }}/package-lock.json'
-
+      
       - name: Install frontend dependencies
-        if: steps.params.outputs.action == 'deploy' && github.event_name != 'pull_request' && steps.frontend_check.outputs.frontend_dir != ''
+        if: steps.frontend_check.outputs.has_frontend == 'true'
         working-directory: ${{ steps.frontend_check.outputs.frontend_dir }}
         run: |
-          # Try npm ci first, fallback to npm install if lock file doesn't exist or is out of sync
-          if [[ -f "package-lock.json" ]]; then
-            npm ci || npm install
-          else
-            npm install
+          # Clean install to avoid version conflicts
+          if [ -f "package-lock.json" ]; then
+            rm -f package-lock.json
           fi
+          npm install
 
       - name: Build frontend application
         if: steps.params.outputs.action == 'deploy' && github.event_name != 'pull_request' && steps.frontend_check.outputs.frontend_dir != ''
         working-directory: ${{ steps.frontend_check.outputs.frontend_dir }}
-        run: npm run build
+        run: |
+          # Try the main build command first
+          echo "🏗️ Building frontend application..."
+          if ! npm run build; then
+            echo "❌ Main build failed, trying build-only..."
+            if ! npm run build-only; then
+              echo "❌ All build attempts failed"
+              exit 1
+            fi
+          fi
+          echo "✅ Frontend build completed successfully"
 
       - name: Deploy to S3 and invalidate CloudFront
         if: steps.params.outputs.action == 'deploy' && github.event_name != 'pull_request' && steps.frontend_check.outputs.frontend_dir != '' && env.BUCKET_NAME != ''

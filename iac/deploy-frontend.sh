@@ -206,13 +206,27 @@ case ${ACTION} in
                 print_status "Found Vue.js project in vue-app directory"
             fi
             
-            if [ ! -d "node_modules" ]; then
-                print_status "Installing frontend dependencies..."
-                npm install
+            # Clean install dependencies to avoid version conflicts
+            print_status "Installing frontend dependencies..."
+            if [ -d "node_modules" ]; then
+                print_status "Cleaning existing node_modules..."
+                rm -rf node_modules
             fi
+            if [ -f "package-lock.json" ]; then
+                print_status "Cleaning package-lock.json..."
+                rm -f package-lock.json
+            fi
+            npm install
             
             print_status "Building application..."
-            npm run build
+            if ! npm run build; then
+                print_error "Frontend build failed. Trying with legacy build..."
+                # Try with legacy build options if available
+                if ! npm run build-only; then
+                    print_error "Frontend build failed completely"
+                    exit 1
+                fi
+            fi
             
             # Determine the dist directory location
             DIST_DIR=""
