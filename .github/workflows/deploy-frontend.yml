@@ -1,0 +1,228 @@
+name: Deploy Frontend Stack
+
+on:
+  # 手動トリガー
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: 'Environment to deploy'
+        required: true
+        default: 'dev'
+        type: choice
+        options:
+          - dev
+          - stg
+          - prod
+      action:
+        description: 'CDK action to perform'
+        required: true
+        default: 'deploy'
+        type: choice
+        options:
+          - plan
+          - diff
+          - deploy
+          - destroy
+      cost_level:
+        description: 'Cost level configuration'
+        required: true
+        default: 'standard'
+        type: choice
+        options:
+          - minimal
+          - standard
+          - high-availability
+      invalidate_cache:
+        description: 'Invalidate CloudFront cache'
+        required: false
+        default: true
+        type: boolean
+
+  # 自動トリガー
+  # push:
+  #   branches:
+  #     - main
+  #   paths:
+  #     - 'frontend/**'
+  #     - 'iac/lib/frontend-stack.ts'
+  #     - 'iac/bin/frontend.ts'
+  #     - '.github/workflows/deploy-frontend.yml'
+
+  # pull_request:
+  #   branches:
+  #     - main
+  #   paths:
+  #     - 'frontend/**'
+  #     - 'iac/lib/frontend-stack.ts'
+  #     - 'iac/bin/frontend.ts'
+  #     - '.github/workflows/deploy-frontend.yml'
+
+env:
+  AWS_REGION: ${{ secrets.AWS_REGION }}
+  FRONTEND_DOMAIN_NAME: ${{ secrets.FRONTEND_DOMAIN_NAME }}
+
+permissions:
+  id-token: write
+  contents: read
+
+jobs:
+  deploy-frontend:
+    runs-on: ubuntu-latest
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '18'
+          cache: 'npm'
+          cache-dependency-path: |
+            iac/package-lock.json
+            frontend/package-lock.json
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_TO_ASSUME }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Install IAC dependencies
+        working-directory: iac
+        run: npm ci
+
+      - name: Build IAC
+        working-directory: iac
+        run: npm run build
+
+      - name: Set deployment parameters
+        id: params
+        run: |
+          if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
+            echo "environment=${{ github.event.inputs.environment }}" >> $GITHUB_OUTPUT
+            echo "action=${{ github.event.inputs.action }}" >> $GITHUB_OUTPUT
+            echo "cost_level=${{ github.event.inputs.cost_level }}" >> $GITHUB_OUTPUT
+            echo "invalidate_cache=${{ github.event.inputs.invalidate_cache }}" >> $GITHUB_OUTPUT
+          elif [[ "${{ github.event_name }}" == "pull_request" ]]; then
+            echo "environment=dev" >> $GITHUB_OUTPUT
+            echo "action=diff" >> $GITHUB_OUTPUT
+            echo "cost_level=minimal" >> $GITHUB_OUTPUT
+            echo "invalidate_cache=false" >> $GITHUB_OUTPUT
+          else
+            echo "environment=dev" >> $GITHUB_OUTPUT
+            echo "action=deploy" >> $GITHUB_OUTPUT
+            echo "cost_level=standard" >> $GITHUB_OUTPUT
+            echo "invalidate_cache=true" >> $GITHUB_OUTPUT
+          fi
+
+      - name: CDK Bootstrap (if needed)
+        working-directory: iac
+        run: |
+          npx cdk bootstrap --app "node bin/frontend.js" || echo "Bootstrap may have failed, but continuing..."
+
+      - name: CDK Diff/Plan
+        if: steps.params.outputs.action == 'diff' || steps.params.outputs.action == 'plan'
+        working-directory: iac
+        env:
+          ENVIRONMENT: ${{ steps.params.outputs.environment }}
+          COST_LEVEL: ${{ steps.params.outputs.cost_level }}
+        run: |
+          npx cdk diff --app "node bin/frontend.js" || true
+
+      - name: CDK Deploy
+        if: steps.params.outputs.action == 'deploy' && github.event_name != 'pull_request'
+        working-directory: iac
+        env:
+          ENVIRONMENT: ${{ steps.params.outputs.environment }}
+          COST_LEVEL: ${{ steps.params.outputs.cost_level }}
+        run: |
+          OUTPUTS_FILE="frontend-outputs-${{ steps.params.outputs.environment }}.json"
+          npx cdk deploy --app "node bin/frontend.js" \
+            --require-approval never \
+            --outputs-file "${OUTPUTS_FILE}"
+          
+          # Export outputs for subsequent steps
+          if [[ -f "${OUTPUTS_FILE}" ]]; then
+            echo "BUCKET_NAME=$(jq -r '.[] | .BucketName // empty' "${OUTPUTS_FILE}" | head -1)" >> $GITHUB_ENV
+            echo "DISTRIBUTION_ID=$(jq -r '.[] | .DistributionId // empty' "${OUTPUTS_FILE}" | head -1)" >> $GITHUB_ENV
+            echo "FRONTEND_URL=$(jq -r '.[] | .FrontendUrl // empty' "${OUTPUTS_FILE}" | head -1)" >> $GITHUB_ENV
+          fi
+
+      - name: Check frontend directory structure
+        if: steps.params.outputs.action == 'deploy' && github.event_name != 'pull_request'
+        id: frontend_check
+        run: |
+          if [[ -d "frontend/vue-app" ]]; then
+            echo "frontend_dir=frontend/vue-app" >> $GITHUB_OUTPUT
+            echo "build_dir=dist" >> $GITHUB_OUTPUT
+          elif [[ -d "frontend" && -f "frontend/package.json" ]]; then
+            echo "frontend_dir=frontend" >> $GITHUB_OUTPUT
+            echo "build_dir=dist" >> $GITHUB_OUTPUT
+          else
+            echo "No frontend application found"
+            echo "frontend_dir=" >> $GITHUB_OUTPUT
+            exit 0
+          fi
+
+      - name: Install frontend dependencies
+        if: steps.params.outputs.action == 'deploy' && github.event_name != 'pull_request' && steps.frontend_check.outputs.frontend_dir != ''
+        working-directory: ${{ steps.frontend_check.outputs.frontend_dir }}
+        run: npm ci
+
+      - name: Build frontend application
+        if: steps.params.outputs.action == 'deploy' && github.event_name != 'pull_request' && steps.frontend_check.outputs.frontend_dir != ''
+        working-directory: ${{ steps.frontend_check.outputs.frontend_dir }}
+        run: npm run build
+
+      - name: Deploy to S3 and invalidate CloudFront
+        if: steps.params.outputs.action == 'deploy' && github.event_name != 'pull_request' && steps.frontend_check.outputs.frontend_dir != '' && env.BUCKET_NAME != ''
+        run: |
+          # Sync static assets with long cache
+          aws s3 sync ${{ steps.frontend_check.outputs.frontend_dir }}/${{ steps.frontend_check.outputs.build_dir }}/ s3://${BUCKET_NAME}/ \
+            --delete \
+            --cache-control "public, max-age=31536000" \
+            --exclude "*.html" \
+            --exclude "*.json"
+          
+          # Sync HTML files with short cache
+          aws s3 sync ${{ steps.frontend_check.outputs.frontend_dir }}/${{ steps.frontend_check.outputs.build_dir }}/ s3://${BUCKET_NAME}/ \
+            --cache-control "public, max-age=300" \
+            --exclude "*" \
+            --include "*.html" \
+            --include "*.json"
+          
+          # Invalidate CloudFront cache if requested
+          if [[ "${{ steps.params.outputs.invalidate_cache }}" == "true" && -n "${DISTRIBUTION_ID}" ]]; then
+            echo "Invalidating CloudFront cache..."
+            aws cloudfront create-invalidation \
+              --distribution-id "${DISTRIBUTION_ID}" \
+              --paths "/*" \
+              --query 'Invalidation.Id' \
+              --output text
+          fi
+
+      - name: CDK Destroy
+        if: steps.params.outputs.action == 'destroy' && github.event_name == 'workflow_dispatch'
+        working-directory: iac
+        env:
+          ENVIRONMENT: ${{ steps.params.outputs.environment }}
+          COST_LEVEL: ${{ steps.params.outputs.cost_level }}
+        run: |
+          npx cdk destroy --app "node bin/frontend.js" --force
+
+      - name: Output deployment results
+        if: steps.params.outputs.action == 'deploy' && github.event_name != 'pull_request' && env.FRONTEND_URL != ''
+        run: |
+          echo "## 🚀 Frontend Deployment Results" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "| Item | Value |" >> $GITHUB_STEP_SUMMARY
+          echo "|------|-------|" >> $GITHUB_STEP_SUMMARY
+          echo "| Environment | ${{ steps.params.outputs.environment }} |" >> $GITHUB_STEP_SUMMARY
+          echo "| Cost Level | ${{ steps.params.outputs.cost_level }} |" >> $GITHUB_STEP_SUMMARY
+          echo "| S3 Bucket | ${BUCKET_NAME} |" >> $GITHUB_STEP_SUMMARY
+          echo "| CloudFront Distribution | ${DISTRIBUTION_ID} |" >> $GITHUB_STEP_SUMMARY
+          echo "| Frontend URL | [${FRONTEND_URL}](${FRONTEND_URL}) |" >> $GITHUB_STEP_SUMMARY
+          echo "| Cache Invalidated | ${{ steps.params.outputs.invalidate_cache }} |" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "✅ **Frontend deployment completed successfully!**" >> $GITHUB_STEP_SUMMARY 
