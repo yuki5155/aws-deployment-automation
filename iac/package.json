@@ -3,7 +3,8 @@
   "version": "0.1.0",
   "bin": {
     "network": "dist/bin/network.js",
-    "backend": "dist/bin/backend.js"
+    "backend": "dist/bin/backend.js",
+    "frontend": "dist/bin/frontend.js"
   },
   "scripts": {
     "build": "tsc --listFiles && npm run copy-files",
