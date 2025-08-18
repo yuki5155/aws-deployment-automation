@@ -78,9 +78,7 @@ jobs:
         with:
           node-version: '18'
           cache: 'npm'
-          cache-dependency-path: |
-            iac/package-lock.json
-            frontend/package-lock.json
+          cache-dependency-path: 'iac/package-lock.json'
 
       - name: Configure AWS credentials
         uses: aws-actions/configure-aws-credentials@v4
@@ -90,7 +88,9 @@ jobs:
 
       - name: Install IAC dependencies
         working-directory: iac
-        run: npm ci
+        run: |
+          # Try npm ci first, fallback to npm install if lock file is out of sync
+          npm ci || npm install
 
       - name: Build IAC
         working-directory: iac
@@ -165,10 +165,24 @@ jobs:
             exit 0
           fi
 
+      - name: Setup Node.js for frontend
+        if: steps.params.outputs.action == 'deploy' && github.event_name != 'pull_request' && steps.frontend_check.outputs.frontend_dir != ''
+        uses: actions/setup-node@v4
+        with:
+          node-version: '18'
+          cache: 'npm'
+          cache-dependency-path: '${{ steps.frontend_check.outputs.frontend_dir }}/package-lock.json'
+
       - name: Install frontend dependencies
         if: steps.params.outputs.action == 'deploy' && github.event_name != 'pull_request' && steps.frontend_check.outputs.frontend_dir != ''
         working-directory: ${{ steps.frontend_check.outputs.frontend_dir }}
-        run: npm ci
+        run: |
+          # Try npm ci first, fallback to npm install if lock file doesn't exist or is out of sync
+          if [[ -f "package-lock.json" ]]; then
+            npm ci || npm install
+          else
+            npm install
+          fi
 
       - name: Build frontend application
         if: steps.params.outputs.action == 'deploy' && github.event_name != 'pull_request' && steps.frontend_check.outputs.frontend_dir != ''
