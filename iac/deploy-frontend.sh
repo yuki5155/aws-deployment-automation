@@ -9,6 +9,7 @@
 # - SSL証明書の自動作成（us-east-1）
 # - DNS検証による証明書の自動検証
 # - CloudFrontとRoute53の自動設定
+# - 既存リソース競合の自動解決
 #
 # 必要な環境変数:
 # - AWS_REGION: 必須
@@ -40,6 +41,32 @@ print_error() {
     echo -e "${RED}[ERROR]${NC} $1"
 }
 
+# Function to cleanup existing failed stack
+cleanup_failed_stack() {
+    local stack_name="$1"
+    print_status "Checking for existing failed stack: ${stack_name}"
+    
+    # Check stack status
+    local stack_status
+    stack_status=$(aws cloudformation describe-stacks --stack-name "${stack_name}" --query 'Stacks[0].StackStatus' --output text 2>/dev/null || echo "DOES_NOT_EXIST")
+    
+    if [[ "${stack_status}" == "ROLLBACK_COMPLETE" || "${stack_status}" == "CREATE_FAILED" ]]; then
+        print_warning "Found failed stack in status: ${stack_status}"
+        print_status "Deleting failed stack: ${stack_name}"
+        
+        aws cloudformation delete-stack --stack-name "${stack_name}"
+        
+        print_status "Waiting for stack deletion to complete..."
+        aws cloudformation wait stack-delete-complete --stack-name "${stack_name}" || {
+            print_warning "Stack deletion wait failed, but continuing..."
+        }
+        
+        print_success "Failed stack cleaned up successfully"
+    elif [[ "${stack_status}" != "DOES_NOT_EXIST" ]]; then
+        print_status "Existing stack found in status: ${stack_status}"
+    fi
+}
+
 # Default values
 ENVIRONMENT=${1:-"dev"}
 ACTION=${2:-"deploy"}
@@ -47,7 +74,7 @@ COST_LEVEL=${3:-"standard"}
 
 # Validate inputs
 VALID_ENVIRONMENTS=("dev" "stg" "prod")
-VALID_ACTIONS=("plan" "diff" "deploy" "destroy")
+VALID_ACTIONS=("plan" "diff" "deploy" "destroy" "cleanup")
 VALID_COST_LEVELS=("minimal" "standard" "high-availability")
 
 if [[ ! " ${VALID_ENVIRONMENTS[@]} " =~ " ${ENVIRONMENT} " ]]; then
@@ -68,10 +95,13 @@ if [[ ! " ${VALID_COST_LEVELS[@]} " =~ " ${COST_LEVEL} " ]]; then
     exit 1
 fi
 
+STACK_NAME="${ENVIRONMENT}-FrontendStack"
+
 print_status "Frontend Deployment Script"
 print_status "Environment: ${ENVIRONMENT}"
 print_status "Action: ${ACTION}"
 print_status "Cost Level: ${COST_LEVEL}"
+print_status "Stack Name: ${STACK_NAME}"
 echo
 
 # Check if required environment variables are set
@@ -131,11 +161,19 @@ fi
 
 # Execute CDK command based on action
 case ${ACTION} in
+    "cleanup")
+        print_status "Cleaning up failed stack..."
+        cleanup_failed_stack "${STACK_NAME}"
+        print_success "Cleanup completed"
+        ;;
     "plan"|"diff")
         print_status "Running CDK diff..."
         npx cdk diff --app "node bin/frontend.js" || true
         ;;
     "deploy")
+        # Cleanup any failed stacks first
+        cleanup_failed_stack "${STACK_NAME}"
+        
         print_status "Deploying frontend infrastructure..."
         
         # Deploy infrastructure

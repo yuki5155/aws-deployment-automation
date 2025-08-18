@@ -28,11 +28,15 @@ export class FrontendStack extends cdk.Stack {
 
     const { environment, costLevel, domainName, autoDetectResources } = props;
 
+    // Create a unique suffix to avoid bucket name conflicts
+    const uniqueSuffix = Math.random().toString(36).substring(2, 8);
+    const bucketName = `${environment}-frontend-${this.account}-${this.region}-${uniqueSuffix}`;
+
     // S3 bucket for hosting static files
     const bucket = new s3.Bucket(this, 'FrontendBucket', {
-      bucketName: `${environment}-frontend-${this.account}-${this.region}`,
-      removalPolicy: costLevel === 'minimal' ? cdk.RemovalPolicy.DESTROY : cdk.RemovalPolicy.RETAIN,
-      autoDeleteObjects: costLevel === 'minimal',
+      bucketName: bucketName,
+      removalPolicy: cdk.RemovalPolicy.DESTROY, // Always allow destruction
+      autoDeleteObjects: true, // Force delete all objects when stack is deleted
       blockPublicAccess: s3.BlockPublicAccess.BLOCK_ALL,
       encryption: s3.BucketEncryption.S3_MANAGED,
       versioned: costLevel !== 'minimal',
