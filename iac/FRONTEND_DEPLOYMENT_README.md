@@ -31,9 +31,12 @@ export AWS_REGION="ap-northeast-1"
 オプションの環境変数（カスタムドメインを使用する場合）：
 ```bash
 export FRONTEND_DOMAIN_NAME="app.your-domain.com"
-export FRONTEND_CERTIFICATE_ARN="arn:aws:acm:us-east-1:123456789012:certificate/12345678-1234-1234-1234-123456789012"
-export HOSTED_ZONE_ID="Z1234567890ABC"
 ```
+
+> **🚀 完全自動化**: ドメイン名を指定するだけで、以下が自動で処理されます！
+> - Route53ホストゾーンの自動検索・取得
+> - SSL証明書の自動検索（us-east-1）
+> - CloudFrontとRoute53の自動設定
 
 ### 2. ローカルデプロイ
 
@@ -79,26 +82,31 @@ aws cloudfront create-invalidation --distribution-id YOUR_DISTRIBUTION_ID --path
 
 **✨ 自動で処理される内容:**
 - Route53ホストゾーンの検索と取得
-- SSL証明書の作成（us-east-1で自動）
-- DNS検証による証明書の検証
+- SSL証明書の検索（us-east-1で自動）
 - CloudFrontとRoute53の自動設定
 
 **📋 必要な前提条件:**
 - Route53にドメインのホストゾーンが存在すること
 - IAMロールがRoute53とCertificate Managerの権限を持つこと
 
-#### 🔧 カスタムドメイン設定
+#### 🔧 GitHub Secrets設定
 
-**GitHub Secrets設定**
+**必須のSecrets**
 1. GitHubリポジトリの **Settings** → **Secrets and variables** → **Actions**
 2. 以下のSecretsを追加：
 
 | Secret名 | 値の例 | 説明 |
 |----------|--------|------|
+| `AWS_ROLE_TO_ASSUME` | `arn:aws:iam::123456789012:role/GitHubActionsRole-AutomationDeploy` | GitHub Actions用IAMロールARN |
 | `AWS_REGION` | `ap-northeast-1` | AWSリージョン |
+
+**オプションのSecrets**
+
+| Secret名 | 値の例 | 説明 |
+|----------|--------|------|
 | `FRONTEND_DOMAIN_NAME` | `app.yourdomain.com` | カスタムドメイン |
 
-> **🚀 完全自動化**: ドメイン名を指定するだけで、SSL証明書作成・Route53設定まで全て自動で処理されます！
+> **🚀 完全自動化**: ドメイン名を指定するだけで、SSL証明書検索・Route53設定まで全て自動で処理されます！
 
 #### 手動トリガー
 1. GitHubのActionsタブに移動
@@ -148,7 +156,7 @@ aws cloudfront create-invalidation --distribution-id YOUR_DISTRIBUTION_ID --path
 | `COST_LEVEL` | ✅ | コストレベル | `minimal`, `standard`, `high-availability` |
 | `FRONTEND_DOMAIN_NAME` | ❌ | カスタムドメイン名 | `app.example.com` |
 
-> **🚀 完全自動化**: ドメイン名を指定するだけで、SSL証明書作成・Route53設定まで全て自動で処理されます！
+> **🚀 完全自動化**: ドメイン名を指定するだけで、Route53ホストゾーン検索・SSL証明書検索・DNS設定まで全て自動で処理されます！
 
 ## 🔍 トラブルシューティング
 
@@ -169,8 +177,9 @@ npx cdk bootstrap --app "node bin/frontend.js"
 - `curl -I https://your-distribution-domain.cloudfront.net` でステータスを確認
 
 #### 4. ドメイン設定エラー
-- SSL証明書は **us-east-1** リージョンに作成する必要があります
+- SSL証明書は **us-east-1** リージョンに存在する必要があります
 - Route53のホストゾーンが正しく設定されているか確認してください
+- 自動検出に失敗した場合は、CloudFrontデフォルトドメインにフォールバックします
 
 ### ログの確認
 
