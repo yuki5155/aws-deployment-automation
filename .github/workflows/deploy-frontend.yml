@@ -171,17 +171,24 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: '22.15.0'
-          cache: 'npm'
       
       - name: Install frontend dependencies
         if: steps.frontend_check.outputs.has_frontend == 'true'
         working-directory: ${{ steps.frontend_check.outputs.frontend_dir }}
         run: |
+          echo "🧹 Cleaning existing dependencies..."
           # Clean install to avoid version conflicts
           if [ -f "package-lock.json" ]; then
+            echo "Removing existing package-lock.json"
             rm -f package-lock.json
           fi
+          if [ -d "node_modules" ]; then
+            echo "Removing existing node_modules"
+            rm -rf node_modules
+          fi
+          echo "📦 Installing fresh dependencies..."
           npm install
+          echo "✅ Dependencies installed successfully"
 
       - name: Build frontend application
         if: steps.params.outputs.action == 'deploy' && github.event_name != 'pull_request' && steps.frontend_check.outputs.frontend_dir != ''
