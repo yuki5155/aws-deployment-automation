@@ -36,6 +36,7 @@ on:
 
 env:
   AWS_REGION: ap-northeast-1
+  PROJECT_NAME: ${{ secrets.PROJECT_NAME }}
 
 jobs:
   deploy-network:
@@ -49,13 +50,6 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
-      
-      - name: Set PROJECT_NAME
-        run: |
-          # Extract repository name from GITHUB_REPOSITORY (format: owner/repo-name)
-          PROJECT_NAME=$(echo "$GITHUB_REPOSITORY" | cut -d'/' -f2)
-          echo "PROJECT_NAME=$PROJECT_NAME" >> $GITHUB_ENV
-          echo "Using project name: $PROJECT_NAME"
       
       - name: Setup Node.js
         uses: actions/setup-node@v4

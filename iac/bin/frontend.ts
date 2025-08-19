@@ -1,28 +1,16 @@
 #!/usr/bin/env node
 import * as cdk from 'aws-cdk-lib';
-import * as path from 'path';
-import * as fs from 'fs';
 import { FrontendStack } from '../lib/frontend-stack';
 
 const app = new cdk.App();
 
-// プロジェクト名を環境変数またはpackage.jsonから取得
+// プロジェクト名を環境変数から取得
 function getProjectName(): string {
-  // 環境変数から取得を優先
-  if (process.env.PROJECT_NAME) {
-    return process.env.PROJECT_NAME;
+  const projectName = process.env.PROJECT_NAME;
+  if (!projectName) {
+    throw new Error('PROJECT_NAME environment variable is required');
   }
-  
-  // フォールバック: package.jsonから取得
-  try {
-    const packageJsonPath = path.join(__dirname, '..', 'package.json');
-    const packageJson = JSON.parse(fs.readFileSync(packageJsonPath, 'utf8'));
-    // package.jsonの名前から'-iac'を除去してプロジェクト名を取得
-    return packageJson.name.replace('-iac', '');
-  } catch (error) {
-    console.warn('Could not read project name from package.json, using default');
-    return 'automation-deploy-template';
-  }
+  return projectName;
 }
 
 const projectName = getProjectName();

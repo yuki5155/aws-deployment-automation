@@ -1,39 +1,15 @@
 #!/usr/bin/env node
 import * as cdk from 'aws-cdk-lib';
 import * as path from 'path';
-import * as fs from 'fs';
+import { BackendStack } from '../lib/backend-stack';
 
-// まず適切なworking directoryに移動
-const currentDir = process.cwd();
-const expectedIacDir = path.resolve(__dirname, '..');
-
-console.log('Initial working directory:', currentDir);
-console.log('Expected iac directory:', expectedIacDir);
-
-// iacディレクトリに移動（bin/からiac/へ）
-if (currentDir !== expectedIacDir) {
-  console.log(`Changing working directory to: ${expectedIacDir}`);
-  process.chdir(expectedIacDir);
-  console.log('New working directory:', process.cwd());
-}
-
-// プロジェクト名を環境変数またはpackage.jsonから取得
+// プロジェクト名を環境変数から取得
 function getProjectName(): string {
-  // 環境変数から取得を優先
-  if (process.env.PROJECT_NAME) {
-    return process.env.PROJECT_NAME;
+  const projectName = process.env.PROJECT_NAME;
+  if (!projectName) {
+    throw new Error('PROJECT_NAME environment variable is required');
   }
-  
-  // フォールバック: package.jsonから取得
-  try {
-    const packageJsonPath = path.join(__dirname, '..', 'package.json');
-    const packageJson = JSON.parse(fs.readFileSync(packageJsonPath, 'utf8'));
-    // package.jsonの名前から'-iac'を除去してプロジェクト名を取得
-    return packageJson.name.replace('-iac', '');
-  } catch (error) {
-    console.warn('Could not read project name from package.json, using default');
-    return 'automation-deploy-template';
-  }
+  return projectName;
 }
 
 const app = new cdk.App();
@@ -75,41 +51,7 @@ console.log(`CPU: ${cpu}`);
 console.log(`Memory: ${memory}`);
 console.log(`Desired Count: ${desiredCount}`);
 
-// より確実なモジュール読み込み
-function loadBackendStack() {
-  // working directoryが正しく設定されているはずなので、相対パスを優先
-  const possiblePaths = [
-    './lib/backend-stack',
-    path.resolve('lib', 'backend-stack'),
-    path.join(__dirname, '..', 'lib', 'backend-stack'),
-  ];
-
-  for (const backendStackPath of possiblePaths) {
-    console.log(`Trying to load: ${backendStackPath}`);
-    
-    try {
-      // ファイルの存在確認
-      const jsPath = backendStackPath.endsWith('.js') ? backendStackPath : `${backendStackPath}.js`;
-      const resolvedPath = path.resolve(jsPath);
-      
-      if (fs.existsSync(resolvedPath)) {
-        console.log(`Found file: ${resolvedPath}`);
-        const { BackendStack } = require(backendStackPath);
-        return BackendStack;
-      } else {
-        console.log(`File not found: ${resolvedPath}`);
-      }
-    } catch (error) {
-      console.log(`Error loading ${backendStackPath}:`, error.message);
-    }
-  }
-
-  throw new Error('BackendStack module could not be loaded from any expected path');
-}
-
 try {
-  const BackendStack = loadBackendStack();
-
   // BackendStackを作成
   new BackendStack(app, stackName, {
     projectName,

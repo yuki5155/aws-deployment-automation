@@ -1,25 +1,14 @@
 #!/usr/bin/env node
 import * as cdk from 'aws-cdk-lib';
-import * as path from 'path';
-import * as fs from 'fs';
+import { NetworkStack } from '../lib/network-stack';
 
-// プロジェクト名を環境変数またはpackage.jsonから取得
+// プロジェクト名を環境変数から取得
 function getProjectName(): string {
-  // 環境変数から取得を優先
-  if (process.env.PROJECT_NAME) {
-    return process.env.PROJECT_NAME;
+  const projectName = process.env.PROJECT_NAME;
+  if (!projectName) {
+    throw new Error('PROJECT_NAME environment variable is required');
   }
-  
-  // フォールバック: package.jsonから取得
-  try {
-    const packageJsonPath = path.join(__dirname, '..', 'package.json');
-    const packageJson = JSON.parse(fs.readFileSync(packageJsonPath, 'utf8'));
-    // package.jsonの名前から'-iac'を除去してプロジェクト名を取得
-    return packageJson.name.replace('-iac', '');
-  } catch (error) {
-    console.warn('Could not read project name from package.json, using default');
-    return 'automation-deploy-template';
-  }
+  return projectName;
 }
 
 const app = new cdk.App();
@@ -41,49 +30,7 @@ console.log(`Environment: ${environment}`);
 console.log(`Cost Level: ${costLevel}`);
 console.log(`Stack Name: ${stackName}`);
 
-// 複数のパスを試して確実にモジュールを読み込み
-function loadNetworkStack() {
-  const possiblePaths = [
-    // GitHub Actions環境用 (dist/bin/network.jsから実行)
-    path.join(__dirname, '..', 'lib', 'network-stack'),
-    path.join(__dirname, '..', 'lib', 'network-stack.js'),
-    // ローカル環境用 (bin/network.jsから実行)
-    path.join(__dirname, '..', 'lib', 'network-stack'),
-    path.join(__dirname, '..', 'lib', 'network-stack.js'),
-    // 直接パス
-    path.join(process.cwd(), 'lib', 'network-stack'),
-    path.join(process.cwd(), 'lib', 'network-stack.js'),
-    path.join(process.cwd(), 'dist', 'lib', 'network-stack'),
-    path.join(process.cwd(), 'dist', 'lib', 'network-stack.js'),
-  ];
-
-  console.log('Current working directory:', process.cwd());
-  console.log('__dirname:', __dirname);
-
-  for (const networkStackPath of possiblePaths) {
-    console.log(`Trying to load: ${networkStackPath}`);
-    
-    try {
-      // ファイルの存在確認
-      const jsPath = networkStackPath.endsWith('.js') ? networkStackPath : `${networkStackPath}.js`;
-      if (fs.existsSync(jsPath)) {
-        console.log(`Found file: ${jsPath}`);
-        const { NetworkStack } = require(networkStackPath);
-        return NetworkStack;
-      } else {
-        console.log(`File not found: ${jsPath}`);
-      }
-    } catch (error) {
-      console.log(`Error loading ${networkStackPath}:`, (error as Error).message);
-    }
-  }
-
-  throw new Error('NetworkStack module could not be loaded from any expected path');
-}
-
 try {
-  const NetworkStack = loadNetworkStack();
-
   // NetworkStackを作成
   new NetworkStack(app, stackName, {
     projectName,
