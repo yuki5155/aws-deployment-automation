@@ -34,6 +34,9 @@ on:
           - destroy
           - diff
 
+env:
+  AWS_REGION: ap-northeast-1
+
 jobs:
   deploy-network:
     runs-on: ubuntu-latest
@@ -46,6 +49,13 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
+      
+      - name: Set PROJECT_NAME
+        run: |
+          # Extract repository name from GITHUB_REPOSITORY (format: owner/repo-name)
+          PROJECT_NAME=$(echo "$GITHUB_REPOSITORY" | cut -d'/' -f2)
+          echo "PROJECT_NAME=$PROJECT_NAME" >> $GITHUB_ENV
+          echo "Using project name: $PROJECT_NAME"
       
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -183,9 +193,9 @@ jobs:
           echo "=== Configuration Summary ==="
           echo "Environment: ${{ github.event.inputs.environment }}"
           echo "Cost Level: ${{ github.event.inputs.cost_level }}"
-          echo "Stack Name: ${{ github.event.inputs.environment }}-NetworkStack"
+          echo "Stack Name: ${PROJECT_NAME}-${{ github.event.inputs.environment }}-NetworkStack"
           echo "========================="
-          npx cdk diff ${{ github.event.inputs.environment }}-NetworkStack \
+          npx cdk diff ${PROJECT_NAME}-${{ github.event.inputs.environment }}-NetworkStack \
             --context environment=${{ github.event.inputs.environment }} \
             --context costLevel=${{ github.event.inputs.cost_level }}
         env:
@@ -200,9 +210,9 @@ jobs:
           echo "=== Configuration Summary ==="
           echo "Environment: ${{ github.event.inputs.environment }}"
           echo "Cost Level: ${{ github.event.inputs.cost_level }}"
-          echo "Stack Name: ${{ github.event.inputs.environment }}-NetworkStack"
+          echo "Stack Name: ${PROJECT_NAME}-${{ github.event.inputs.environment }}-NetworkStack"
           echo "========================="
-          npx cdk deploy ${{ github.event.inputs.environment }}-NetworkStack \
+          npx cdk deploy ${PROJECT_NAME}-${{ github.event.inputs.environment }}-NetworkStack \
             --require-approval never \
             --context environment=${{ github.event.inputs.environment }} \
             --context costLevel=${{ github.event.inputs.cost_level }} \
@@ -220,9 +230,9 @@ jobs:
           echo "=== Configuration Summary ==="
           echo "Environment: ${{ github.event.inputs.environment }}"
           echo "Cost Level: ${{ github.event.inputs.cost_level }}"
-          echo "Stack Name: ${{ github.event.inputs.environment }}-NetworkStack"
+          echo "Stack Name: ${PROJECT_NAME}-${{ github.event.inputs.environment }}-NetworkStack"
           echo "========================="
-          npx cdk destroy ${{ github.event.inputs.environment }}-NetworkStack \
+          npx cdk destroy ${PROJECT_NAME}-${{ github.event.inputs.environment }}-NetworkStack \
             --force \
             --context environment=${{ github.event.inputs.environment }} \
             --context costLevel=${{ github.event.inputs.cost_level }} \
@@ -249,5 +259,5 @@ jobs:
           echo "Environment: ${{ github.event.inputs.environment }}"
           echo "Cost Level: ${{ github.event.inputs.cost_level }}"
           echo "Action performed: ${{ github.event.inputs.action }}"
-          echo "Stack name: ${{ github.event.inputs.environment }}-NetworkStack"
+          echo "Stack name: ${PROJECT_NAME}-${{ github.event.inputs.environment }}-NetworkStack"
           echo "AWS Region: ${{ secrets.AWS_REGION }}" 

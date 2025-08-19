@@ -3,12 +3,32 @@ import * as cdk from 'aws-cdk-lib';
 import * as path from 'path';
 import * as fs from 'fs';
 
+// プロジェクト名を環境変数またはpackage.jsonから取得
+function getProjectName(): string {
+  // 環境変数から取得を優先
+  if (process.env.PROJECT_NAME) {
+    return process.env.PROJECT_NAME;
+  }
+  
+  // フォールバック: package.jsonから取得
+  try {
+    const packageJsonPath = path.join(__dirname, '..', 'package.json');
+    const packageJson = JSON.parse(fs.readFileSync(packageJsonPath, 'utf8'));
+    // package.jsonの名前から'-iac'を除去してプロジェクト名を取得
+    return packageJson.name.replace('-iac', '');
+  } catch (error) {
+    console.warn('Could not read project name from package.json, using default');
+    return 'automation-deploy-template';
+  }
+}
+
 const app = new cdk.App();
+const projectName = getProjectName();
 
 // 環境変数またはコンテキストから環境を取得（デフォルトはdev）
 const environment = app.node.tryGetContext('environment') || process.env.ENVIRONMENT || 'dev';
 const costLevel = app.node.tryGetContext('costLevel') || process.env.COST_LEVEL || 'standard';
-const stackName = `${environment}-NetworkStack`;
+const stackName = `${projectName}-${environment}-NetworkStack`;
 
 // バリデーション
 const validCostLevels = ['minimal', 'standard', 'high-availability'];
@@ -16,6 +36,7 @@ if (!validCostLevels.includes(costLevel)) {
   throw new Error(`Invalid costLevel: ${costLevel}. Valid options are: ${validCostLevels.join(', ')}`);
 }
 
+console.log(`Project Name: ${projectName}`);
 console.log(`Environment: ${environment}`);
 console.log(`Cost Level: ${costLevel}`);
 console.log(`Stack Name: ${stackName}`);
@@ -65,6 +86,7 @@ try {
 
   // NetworkStackを作成
   new NetworkStack(app, stackName, {
+    projectName,
     costLevel: costLevel as 'minimal' | 'standard' | 'high-availability',
     environment: environment,
     /* If you don't specify 'env', this stack will be environment-agnostic.
@@ -81,6 +103,7 @@ try {
 
     /* For more information, see https://docs.aws.amazon.com/cdk/latest/guide/environments.html */
     tags: {
+      Project: projectName,
       Environment: environment,
       StackType: 'Network',
       CostLevel: costLevel

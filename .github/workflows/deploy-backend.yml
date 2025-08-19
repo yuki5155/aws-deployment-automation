@@ -152,6 +152,13 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v4
       
+      - name: Set PROJECT_NAME
+        run: |
+          # Extract repository name from GITHUB_REPOSITORY (format: owner/repo-name)
+          PROJECT_NAME=$(echo "$GITHUB_REPOSITORY" | cut -d'/' -f2)
+          echo "PROJECT_NAME=$PROJECT_NAME" >> $GITHUB_ENV
+          echo "Using project name: $PROJECT_NAME"
+      
       - name: Set environment
         id: set-env
         run: |
@@ -173,7 +180,7 @@ jobs:
       - name: Check ECR repository exists
         id: check-ecr
         run: |
-          ECR_REPOSITORY="${{ steps.set-env.outputs.environment }}-fastapi-backend"
+          ECR_REPOSITORY="${PROJECT_NAME}-${{ steps.set-env.outputs.environment }}-fastapi-backend"
           
           echo "=== Checking ECR repository existence ==="
           echo "Repository name: $ECR_REPOSITORY"
@@ -201,7 +208,7 @@ jobs:
           cd backend
           
           # ECRリポジトリ名を環境から取得
-          ECR_REPOSITORY="${{ steps.set-env.outputs.environment }}-fastapi-backend"
+          ECR_REPOSITORY="${PROJECT_NAME}-${{ steps.set-env.outputs.environment }}-fastapi-backend"
           ECR_REGISTRY="${{ steps.login-ecr.outputs.registry }}"
           IMAGE_TAG="${{ github.sha }}"
           
@@ -240,6 +247,13 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
       
+      - name: Set PROJECT_NAME
+        run: |
+          # Extract repository name from GITHUB_REPOSITORY (format: owner/repo-name)
+          PROJECT_NAME=$(echo "$GITHUB_REPOSITORY" | cut -d'/' -f2)
+          echo "PROJECT_NAME=$PROJECT_NAME" >> $GITHUB_ENV
+          echo "Using project name: $PROJECT_NAME"
+      
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
@@ -269,7 +283,7 @@ jobs:
         run: |
           cd iac
           echo "=== CDK Synth (Plan) ==="
-          npx cdk synth ${{ github.event.inputs.environment }}-BackendStack \
+          npx cdk synth ${PROJECT_NAME}-${{ github.event.inputs.environment }}-BackendStack \
             --app "node bin/backend.js" \
             --context environment=${{ github.event.inputs.environment }} \
             --context costLevel=standard \
@@ -287,7 +301,7 @@ jobs:
         run: |
           cd iac
           echo "=== CDK Diff ==="
-          npx cdk diff ${{ github.event.inputs.environment }}-BackendStack \
+          npx cdk diff ${PROJECT_NAME}-${{ github.event.inputs.environment }}-BackendStack \
             --app "node bin/backend.js" \
             --context environment=${{ github.event.inputs.environment }} \
             --context costLevel=standard \
@@ -305,8 +319,8 @@ jobs:
         if: github.event.inputs.action == 'deploy' && github.event.inputs.force_recreate == 'true'
         run: |
           echo "=== Force recreating ECS service ==="
-          CLUSTER_NAME="${{ github.event.inputs.environment }}-BackendCluster"
-          SERVICE_NAME="${{ github.event.inputs.environment }}-BackendService"
+          CLUSTER_NAME="${PROJECT_NAME}-${{ github.event.inputs.environment }}-BackendCluster"
+          SERVICE_NAME="${PROJECT_NAME}-${{ github.event.inputs.environment }}-BackendService"
           
           # Check if service exists
           SERVICE_EXISTS=$(aws ecs describe-services --cluster $CLUSTER_NAME --services $SERVICE_NAME --query 'services[?status==`ACTIVE`]' --output text 2>/dev/null || echo "")
@@ -349,7 +363,7 @@ jobs:
           # Deploy without retries
           echo "Deploy attempt 1/1"
           
-          npx cdk deploy ${{ github.event.inputs.environment }}-BackendStack \
+          npx cdk deploy ${PROJECT_NAME}-${{ github.event.inputs.environment }}-BackendStack \
             --app "node bin/backend.js" \
             --require-approval never \
             $CONTEXTS \
@@ -369,8 +383,8 @@ jobs:
         if: github.event.inputs.action == 'deploy'
         run: |
           echo "=== Post-deployment verification ==="
-          CLUSTER_NAME="${{ github.event.inputs.environment }}-BackendCluster"
-          SERVICE_NAME="${{ github.event.inputs.environment }}-BackendService"
+          CLUSTER_NAME="${PROJECT_NAME}-${{ github.event.inputs.environment }}-BackendCluster"
+          SERVICE_NAME="${PROJECT_NAME}-${{ github.event.inputs.environment }}-BackendService"
           
           # Check cluster status
           CLUSTER_STATUS=$(aws ecs describe-clusters --clusters $CLUSTER_NAME --query 'clusters[0].status' --output text 2>/dev/null || echo "NOT_FOUND")
@@ -387,7 +401,7 @@ jobs:
           
           # Check load balancer
           if [ -f backend-outputs.json ]; then
-            ALB_DNS=$(cat backend-outputs.json | jq -r '.["'${{ github.event.inputs.environment }}'-BackendStack"].LoadBalancerDNS // empty' 2>/dev/null || echo "")
+            ALB_DNS=$(cat backend-outputs.json | jq -r '.["'${PROJECT_NAME}'-${{ github.event.inputs.environment }}-BackendStack"].LoadBalancerDNS // empty' 2>/dev/null || echo "")
             if [ -n "$ALB_DNS" ]; then
               echo "Load Balancer DNS: $ALB_DNS"
               echo "Health check URL: http://$ALB_DNS/health"
@@ -408,10 +422,10 @@ jobs:
         run: |
           cd iac
           echo "=== Pre-destroy cleanup ==="
-          CLUSTER_NAME="${{ github.event.inputs.environment }}-BackendCluster"
-          SERVICE_NAME="${{ github.event.inputs.environment }}-BackendService"
-          ECR_REPOSITORY="${{ github.event.inputs.environment }}-fastapi-backend"
-          STACK_NAME="${{ github.event.inputs.environment }}-BackendStack"
+          CLUSTER_NAME="${PROJECT_NAME}-${{ github.event.inputs.environment }}-BackendCluster"
+          SERVICE_NAME="${PROJECT_NAME}-${{ github.event.inputs.environment }}-BackendService"
+          ECR_REPOSITORY="${PROJECT_NAME}-${{ github.event.inputs.environment }}-fastapi-backend"
+          STACK_NAME="${PROJECT_NAME}-${{ github.event.inputs.environment }}-BackendStack"
           
           # Check if stack exists
           if aws cloudformation describe-stacks --stack-name $STACK_NAME >/dev/null 2>&1; then
@@ -517,7 +531,7 @@ jobs:
           # Set longer timeouts for destroy operation
           export CDK_DESTROY_TIMEOUT=1800  # 30 minutes
           
-          timeout 2000 npx cdk destroy ${{ github.event.inputs.environment }}-BackendStack \
+          timeout 2000 npx cdk destroy ${PROJECT_NAME}-${{ github.event.inputs.environment }}-BackendStack \
             --app "node bin/backend.js" \
             --force \
             --context environment=${{ github.event.inputs.environment }} \
@@ -562,12 +576,19 @@ jobs:
           aws-region: ${{ secrets.AWS_REGION }}
           role-session-name: GitHubActions-BackendServiceUpdate-prod
       
+      - name: Set PROJECT_NAME
+        run: |
+          # Extract repository name from GITHUB_REPOSITORY (format: owner/repo-name)
+          PROJECT_NAME=$(echo "$GITHUB_REPOSITORY" | cut -d'/' -f2)
+          echo "PROJECT_NAME=$PROJECT_NAME" >> $GITHUB_ENV
+          echo "Using project name: $PROJECT_NAME"
+      
       - name: Update ECS service
         run: |
           ENVIRONMENT="${{ needs.push-to-ecr.outputs.environment }}"
-          CLUSTER_NAME="${ENVIRONMENT}-BackendCluster"
-          SERVICE_NAME="${ENVIRONMENT}-BackendService"
-          TASK_FAMILY="${ENVIRONMENT}-BackendTaskDefinition"
+          CLUSTER_NAME="${PROJECT_NAME}-${ENVIRONMENT}-BackendCluster"
+          SERVICE_NAME="${PROJECT_NAME}-${ENVIRONMENT}-BackendService"
+          TASK_FAMILY="${PROJECT_NAME}-${ENVIRONMENT}-BackendTaskDefinition"
           IMAGE_URI="${{ needs.push-to-ecr.outputs.image-uri }}"
           
           echo "=== Updating ECS service ==="

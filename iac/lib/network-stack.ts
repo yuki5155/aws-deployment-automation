@@ -5,16 +5,18 @@ import { Construct } from 'constructs';
 export interface NetworkStackProps extends cdk.StackProps {
   costLevel?: 'minimal' | 'standard' | 'high-availability';
   environment?: string;
+  projectName: string;
 }
 
 export class NetworkStack extends cdk.Stack {
   public readonly vpc: ec2.Vpc;
 
-  constructor(scope: Construct, id: string, props?: NetworkStackProps) {
+  constructor(scope: Construct, id: string, props: NetworkStackProps) {
     super(scope, id, props);
 
-    const costLevel = props?.costLevel || 'standard';
-    const environment = props?.environment || 'dev';
+    const costLevel = props.costLevel || 'standard';
+    const environment = props.environment || 'dev';
+    const { projectName } = props;
     
     // コストレベルに応じたVPC構成を決定
     const vpcConfig = this.getVpcConfiguration(costLevel);
@@ -30,9 +32,10 @@ export class NetworkStack extends cdk.Stack {
     });
 
     // タグを追加
-    cdk.Tags.of(this.vpc).add('Name', `${environment}-Vpc`);
+    cdk.Tags.of(this.vpc).add('Name', `${projectName}-${environment}-Vpc`);
     cdk.Tags.of(this.vpc).add('CostLevel', costLevel);
     cdk.Tags.of(this.vpc).add('Environment', environment);
+    cdk.Tags.of(this.vpc).add('Project', projectName);
 
     // 出力
     new cdk.CfnOutput(this, 'VpcId', {

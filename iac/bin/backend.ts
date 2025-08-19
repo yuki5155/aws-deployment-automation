@@ -17,7 +17,27 @@ if (currentDir !== expectedIacDir) {
   console.log('New working directory:', process.cwd());
 }
 
+// プロジェクト名を環境変数またはpackage.jsonから取得
+function getProjectName(): string {
+  // 環境変数から取得を優先
+  if (process.env.PROJECT_NAME) {
+    return process.env.PROJECT_NAME;
+  }
+  
+  // フォールバック: package.jsonから取得
+  try {
+    const packageJsonPath = path.join(__dirname, '..', 'package.json');
+    const packageJson = JSON.parse(fs.readFileSync(packageJsonPath, 'utf8'));
+    // package.jsonの名前から'-iac'を除去してプロジェクト名を取得
+    return packageJson.name.replace('-iac', '');
+  } catch (error) {
+    console.warn('Could not read project name from package.json, using default');
+    return 'automation-deploy-template';
+  }
+}
+
 const app = new cdk.App();
+const projectName = getProjectName();
 
 // Context から設定を取得
 const environment = app.node.tryGetContext('environment') || process.env.ENVIRONMENT || 'dev';
@@ -35,7 +55,7 @@ const cpu = process.env.CPU ? parseInt(process.env.CPU) : 256;
 const memory = process.env.MEMORY ? parseInt(process.env.MEMORY) : 512;
 const desiredCount = process.env.DESIRED_COUNT ? parseInt(process.env.DESIRED_COUNT) : 1;
 
-const stackName = `${environment}-BackendStack`;
+const stackName = `${projectName}-${environment}-BackendStack`;
 
 // バリデーション
 const validCostLevels = ['minimal', 'standard', 'high-availability'];
@@ -44,6 +64,7 @@ if (!validCostLevels.includes(costLevel)) {
 }
 
 console.log('=========================');
+console.log(`Project Name: ${projectName}`);
 console.log(`Environment: ${environment}`);
 console.log(`Cost Level: ${costLevel}`);
 console.log(`Stack Name: ${stackName}`);
@@ -91,6 +112,7 @@ try {
 
   // BackendStackを作成
   new BackendStack(app, stackName, {
+    projectName,
     environment: environment,
     domainName,
     imageTag,
@@ -112,6 +134,7 @@ try {
 
     /* For more information, see https://docs.aws.amazon.com/cdk/latest/guide/environments.html */
     tags: {
+      Project: projectName,
       Environment: environment,
       StackType: 'Backend',
       CostLevel: costLevel

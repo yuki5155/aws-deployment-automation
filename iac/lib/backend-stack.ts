@@ -18,6 +18,7 @@ export interface BackendStackProps extends cdk.StackProps {
   cpu?: number;
   memory?: number;
   desiredCount?: number;
+  projectName: string;
 }
 
 export class BackendStack extends cdk.Stack {
@@ -27,6 +28,7 @@ export class BackendStack extends cdk.Stack {
   public readonly loadBalancer?: elbv2.ApplicationLoadBalancer;
   private certificateArn?: string;
   private hostedZone?: route53.IHostedZone;
+  private readonly projectName: string;
 
   constructor(scope: Construct, id: string, props: BackendStackProps) {
     super(scope, id, props);
@@ -37,13 +39,14 @@ export class BackendStack extends cdk.Stack {
     const cpu = props.cpu || 256;
     const memory = props.memory || 512;
     const desiredCount = props.desiredCount || 1;
+    this.projectName = props.projectName;
 
     // コストレベルをコンテキストから取得（デフォルトはstandard）
     const costLevel = this.node.tryGetContext('costLevel') as 'minimal' | 'standard' | 'high-availability' || 'standard';
     console.log(`Using cost level: ${costLevel}`);
 
     // ECRリポジトリ名を環境に基づいて生成
-    const ecrRepositoryName = `${environment}-fastapi-backend`;
+    const ecrRepositoryName = `${this.projectName}-${environment}-fastapi-backend`;
 
     // ECRリポジトリを作成または取得
     const { repository, isNewRepository } = this.createOrGetRepository(ecrRepositoryName);
@@ -99,21 +102,21 @@ export class BackendStack extends cdk.Stack {
 
     // ECSクラスターを作成
     this.cluster = new ecs.Cluster(this, 'BackendCluster', {
-      clusterName: `${environment}-BackendCluster`,
+      clusterName: `${this.projectName}-${environment}-BackendCluster`,
       vpc: vpc,
       enableFargateCapacityProviders: true,
     });
 
     // CloudWatchログループを作成
     const logGroup = new logs.LogGroup(this, 'BackendLogGroup', {
-      logGroupName: `/ecs/${environment}-fastapi-backend`,
+      logGroupName: `/ecs/${this.projectName}-${environment}-fastapi-backend`,
       retention: logs.RetentionDays.ONE_WEEK,
       removalPolicy: cdk.RemovalPolicy.DESTROY,
     });
 
     // タスク定義を作成
     const taskDefinition = new ecs.FargateTaskDefinition(this, 'BackendTaskDefinition', {
-      family: `${environment}-BackendTaskDefinition`,
+      family: `${this.projectName}-${environment}-BackendTaskDefinition`,
       cpu: cpu,
       memoryLimitMiB: memory,
     });
@@ -148,7 +151,7 @@ export class BackendStack extends cdk.Stack {
     this.loadBalancer = new elbv2.ApplicationLoadBalancer(this, 'BackendLoadBalancer', {
       vpc: vpc,
       internetFacing: true,
-      loadBalancerName: `${environment}-backend-alb`,
+      loadBalancerName: `${this.projectName}-${environment}-backend-alb`,
     });
 
     // ターゲットグループを作成
@@ -157,7 +160,7 @@ export class BackendStack extends cdk.Stack {
       protocol: elbv2.ApplicationProtocol.HTTP,
       targetType: elbv2.TargetType.IP,
       vpc: vpc,
-      targetGroupName: `${environment}-backend-tg`,
+      targetGroupName: `${this.projectName}-${environment}-backend-tg`,
       healthCheck: {
         enabled: true,
         path: '/health',
@@ -175,7 +178,7 @@ export class BackendStack extends cdk.Stack {
     this.service = new ecs.FargateService(this, 'BackendService', {
       cluster: this.cluster,
       taskDefinition: taskDefinition,
-      serviceName: `${environment}-BackendService`,
+      serviceName: `${this.projectName}-${environment}-BackendService`,
       desiredCount: desiredCount,
       assignPublicIp: costLevel === 'minimal', // minimalの場合はパブリックIP割り当て
       vpcSubnets: {
@@ -305,6 +308,7 @@ export class BackendStack extends cdk.Stack {
     // NetworkStackで作成されたVPCを取得
     return ec2.Vpc.fromLookup(this, 'ImportedVpc', {
       tags: {
+        Project: this.projectName,
         Environment: environment,
         StackType: 'Network',
       },

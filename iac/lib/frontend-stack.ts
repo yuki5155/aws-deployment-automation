@@ -14,6 +14,7 @@ export interface FrontendStackProps extends cdk.StackProps {
   costLevel: 'minimal' | 'standard' | 'high-availability';
   domainName?: string;
   autoDetectResources?: boolean;
+  projectName: string;
 }
 
 export class FrontendStack extends cdk.Stack {
@@ -26,11 +27,11 @@ export class FrontendStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props: FrontendStackProps) {
     super(scope, id, props);
 
-    const { environment, costLevel, domainName, autoDetectResources } = props;
+    const { environment, costLevel, domainName, autoDetectResources, projectName } = props;
 
     // Create a unique suffix to avoid bucket name conflicts
     const uniqueSuffix = Math.random().toString(36).substring(2, 8);
-    const bucketName = `${environment}-frontend-${this.account}-${this.region}-${uniqueSuffix}`;
+    const bucketName = `${projectName}-${environment}-frontend-${this.account}-${this.region}-${uniqueSuffix}`;
 
     // S3 bucket for hosting static files
     const bucket = new s3.Bucket(this, 'FrontendBucket', {
@@ -51,7 +52,7 @@ export class FrontendStack extends cdk.Stack {
 
     // Origin Access Control for CloudFront
     const originAccessControl = new cloudfront.S3OriginAccessControl(this, 'OriginAccessControl', {
-      description: `OAC for ${environment} frontend`,
+      description: `OAC for ${projectName} ${environment} frontend`,
     });
 
     let distribution: cloudfront.Distribution;
@@ -178,7 +179,7 @@ export class FrontendStack extends cdk.Stack {
             ? cloudfront.PriceClass.PRICE_CLASS_200
             : cloudfront.PriceClass.PRICE_CLASS_ALL,
           enableIpv6: costLevel !== 'minimal',
-          comment: `${environment} Frontend Distribution with custom domain: ${domainName}`,
+          comment: `${projectName} ${environment} Frontend Distribution with custom domain: ${domainName}`,
         });
 
         // Route53 alias record for custom domain
@@ -246,7 +247,7 @@ export class FrontendStack extends cdk.Stack {
             ? cloudfront.PriceClass.PRICE_CLASS_200
             : cloudfront.PriceClass.PRICE_CLASS_ALL,
           enableIpv6: costLevel !== 'minimal',
-          comment: `${environment} Frontend Distribution (CloudFront default domain - auto-detection fallback)`,
+          comment: `${projectName} ${environment} Frontend Distribution (CloudFront default domain - auto-detection fallback)`,
         });
 
         this.frontendUrl = `https://${distribution.distributionDomainName}`;
@@ -290,7 +291,7 @@ export class FrontendStack extends cdk.Stack {
           ? cloudfront.PriceClass.PRICE_CLASS_200
           : cloudfront.PriceClass.PRICE_CLASS_ALL,
         enableIpv6: costLevel !== 'minimal',
-        comment: `${environment} Frontend Distribution (CloudFront default domain)`,
+        comment: `${projectName} ${environment} Frontend Distribution (CloudFront default domain)`,
       });
 
       this.frontendUrl = `https://${distribution.distributionDomainName}`;
@@ -344,6 +345,7 @@ export class FrontendStack extends cdk.Stack {
     cdk.Tags.of(this).add('Environment', environment);
     cdk.Tags.of(this).add('CostLevel', costLevel);
     cdk.Tags.of(this).add('Stack', 'Frontend');
+    cdk.Tags.of(this).add('Project', projectName);
     cdk.Tags.of(this).add('AutomationLevel', 
       domainName 
         ? (autoDetectResources ? 'AUTO-DETECTED' : 'CLOUDFRONT-ONLY')
