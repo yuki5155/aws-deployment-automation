@@ -77,7 +77,17 @@ jobs:
           npm run clean
           echo "=== Building TypeScript files ==="
           npm run build
-          echo "=== Build completed successfully ==="
+          echo "=== Build completed, checking output ==="
+          echo "Contents of dist directory:"
+          ls -la dist/ 2>/dev/null || echo "dist directory not found"
+          echo "Contents of dist/bin:"
+          ls -la dist/bin/ 2>/dev/null || echo "dist/bin directory not found"
+          echo "Contents of dist/lib:"
+          ls -la dist/lib/ 2>/dev/null || echo "dist/lib directory not found"
+          echo "Contents of bin directory after build:"
+          ls -la bin/ 2>/dev/null || echo "bin directory not found"
+          echo "Contents of lib directory after build:"
+          ls -la lib/ 2>/dev/null || echo "lib directory not found"
         env:
           ENVIRONMENT: ${{ github.event.inputs.environment }}
           COST_LEVEL: ${{ github.event.inputs.cost_level }}
@@ -86,10 +96,34 @@ jobs:
         run: |
           cd iac
           echo "=== Verifying build output ==="
-          test -f bin/network.js && echo "✓ bin/network.js EXISTS" || echo "✗ bin/network.js MISSING"
-          test -f lib/network-stack.js && echo "✓ lib/network-stack.js EXISTS" || echo "✗ lib/network-stack.js MISSING"
-          test -f lib/config/env.js && echo "✓ lib/config/env.js EXISTS" || echo "✗ lib/config/env.js MISSING"
-          test -f lib/config/constants.js && echo "✓ lib/config/constants.js EXISTS" || echo "✗ lib/config/constants.js MISSING"
+          
+          # Check required files exist
+          if ! test -f bin/network.js; then
+            echo "❌ ERROR: bin/network.js is missing!"
+            echo "Build failed - required entry point not created"
+            exit 1
+          fi
+          echo "✓ bin/network.js EXISTS"
+          
+          if ! test -f lib/network-stack.js; then
+            echo "❌ ERROR: lib/network-stack.js is missing!"
+            exit 1
+          fi
+          echo "✓ lib/network-stack.js EXISTS"
+          
+          if ! test -f lib/config/env.js; then
+            echo "❌ ERROR: lib/config/env.js is missing!"
+            exit 1
+          fi
+          echo "✓ lib/config/env.js EXISTS"
+          
+          if ! test -f lib/config/constants.js; then
+            echo "❌ ERROR: lib/config/constants.js is missing!"
+            exit 1
+          fi
+          echo "✓ lib/config/constants.js EXISTS"
+          
+          echo "=== All required files present ==="
       
       - name: CDK Bootstrap (if needed)
         run: |
