@@ -365,6 +365,9 @@ export class BackendStack extends cdk.Stack {
   private checkRepositoryImages(repositoryName: string): boolean {
     // Context から明示的にイメージの存在を確認
     const hasImages = this.node.tryGetContext('hasImages');
+    const repositoryExists = this.node.tryGetContext('repositoryExists');
+    
+    console.log(`🔍 Image existence check: hasImages=${hasImages}, repositoryExists=${repositoryExists}`);
     
     if (hasImages === 'false') {
       console.log(`❌ No images found in repository ${repositoryName}`);
@@ -372,16 +375,23 @@ export class BackendStack extends cdk.Stack {
       return false;
     }
     
-    // デフォルトでは慎重にfalseを返す（初回デプロイ想定）
-    if (hasImages !== 'true') {
-      console.log(`⚠️ Image existence not confirmed for ${repositoryName}`);
-      console.log(`🏗️ Defaulting to ECR-only mode for safety`);
-      console.log(`ℹ️ Use --context hasImages=true if images exist`);
-      return false;
+    if (hasImages === 'true') {
+      console.log(`✅ Images explicitly confirmed to exist in ${repositoryName}`);
+      return true;
     }
     
-    console.log(`✅ Images confirmed to exist in ${repositoryName}`);
-    return true;
+    // hasImagesが未設定の場合、repositoryExistsから推測
+    if (repositoryExists === 'true') {
+      console.log(`🤔 Image existence not explicitly confirmed, but repository exists`);
+      console.log(`✅ Assuming images are available (repository exists)`);
+      console.log(`ℹ️ Use --context hasImages=false to force ECR-only mode`);
+      return true; // 既存リポジトリがある場合はイメージありと推測
+    }
+    
+    // 新規リポジトリの場合
+    console.log(`🏗️ New repository detected, defaulting to ECR-only mode`);
+    console.log(`ℹ️ Use --context hasImages=true after pushing images`);
+    return false;
   }
 
   private getVpc(environment: string): ec2.IVpc {
