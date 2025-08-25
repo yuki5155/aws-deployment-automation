@@ -2,6 +2,7 @@
 import * as cdk from 'aws-cdk-lib';
 import { FrontendStack } from '../lib/frontend-stack';
 import { getProjectName, getEnvironment, getCostLevel, getDomainName, getCdkDefaultAccount, getCdkDefaultRegion, validateCostLevel } from '../lib/config/env';
+import { STACK_TYPES, createStackName } from '../lib/config/constants';
 
 const app = new cdk.App();
 
@@ -12,7 +13,7 @@ const environment = getEnvironment(app, 'stg');
 const costLevel = getCostLevel(app);
 const domainName = getDomainName(app, 'FRONTEND_DOMAIN_NAME');
 
-const stackName = `${projectName}-${environment}-FrontendStack`;
+const stackName = createStackName(projectName, environment, STACK_TYPES.FRONTEND);
 
 // バリデーション
 validateCostLevel(costLevel);
@@ -50,8 +51,8 @@ const frontendStack = new FrontendStack(app, stackName, {
 });
 
 // スタック依存関係のメタデータ
-frontendStack.addMetadata('DependsOn', ['NetworkStack']);
-frontendStack.addMetadata('StackType', 'Frontend');
+frontendStack.addMetadata('DependsOn', [createStackName(projectName, environment, STACK_TYPES.NETWORK)]);
+frontendStack.addMetadata('StackType', STACK_TYPES.FRONTEND);
 frontendStack.addMetadata('Project', projectName);
 frontendStack.addMetadata('CostLevel', costLevel);
 frontendStack.addMetadata('DomainSetupMethod', autoDetectionMethod);

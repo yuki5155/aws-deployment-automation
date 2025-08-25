@@ -2,6 +2,7 @@
 import * as cdk from 'aws-cdk-lib';
 import { NetworkStack } from '../lib/network-stack';
 import { getProjectName, getEnvironment, getCostLevel, getCdkDefaultAccount, getCdkDefaultRegion, validateCostLevel } from '../lib/config/env';
+import { STACK_TYPES, createStackName, createDefaultTags } from '../lib/config/constants';
 
 const app = new cdk.App();
 const projectName = getProjectName();
@@ -9,7 +10,7 @@ const projectName = getProjectName();
 // 環境変数またはコンテキストから環境を取得（デフォルトはdev）
 const environment = getEnvironment(app);
 const costLevel = getCostLevel(app);
-const stackName = `${projectName}-${environment}-NetworkStack`;
+const stackName = createStackName(projectName, environment, STACK_TYPES.NETWORK);
 
 // バリデーション
 validateCostLevel(costLevel);
@@ -38,12 +39,7 @@ try {
     // env: { account: '123456789012', region: 'us-east-1' },
 
     /* For more information, see https://docs.aws.amazon.com/cdk/latest/guide/environments.html */
-    tags: {
-      Project: projectName,
-      Environment: environment,
-      StackType: 'Network',
-      CostLevel: costLevel
-    }
+    tags: createDefaultTags(projectName, environment, STACK_TYPES.NETWORK, costLevel)
   });
 
   console.log(`Successfully created ${stackName} with cost level: ${costLevel}`);

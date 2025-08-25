@@ -9,6 +9,7 @@ import * as certificatemanager from 'aws-cdk-lib/aws-certificatemanager';
 import * as route53 from 'aws-cdk-lib/aws-route53';
 import * as route53targets from 'aws-cdk-lib/aws-route53-targets';
 import { Construct } from 'constructs';
+import { STACK_TYPES, createEcrRepositoryName, createEcsClusterName, createEcsServiceName, createEcsTaskDefinitionName, createLogGroupName, createVpcLookupTags } from './config/constants';
 
 export interface BackendStackProps extends cdk.StackProps {
   environment?: string;
@@ -46,7 +47,7 @@ export class BackendStack extends cdk.Stack {
     console.log(`Using cost level: ${costLevel}`);
 
     // ECRリポジトリ名を環境に基づいて生成
-    const ecrRepositoryName = `${this.projectName}-${environment}-fastapi-backend`;
+    const ecrRepositoryName = createEcrRepositoryName(this.projectName, environment);
 
     // ECRリポジトリを作成または取得
     const { repository, isNewRepository } = this.createOrGetRepository(ecrRepositoryName);
@@ -102,21 +103,21 @@ export class BackendStack extends cdk.Stack {
 
     // ECSクラスターを作成
     this.cluster = new ecs.Cluster(this, 'BackendCluster', {
-      clusterName: `${this.projectName}-${environment}-BackendCluster`,
+      clusterName: createEcsClusterName(this.projectName, environment),
       vpc: vpc,
       enableFargateCapacityProviders: true,
     });
 
     // CloudWatchログループを作成
     const logGroup = new logs.LogGroup(this, 'BackendLogGroup', {
-      logGroupName: `/ecs/${this.projectName}-${environment}-fastapi-backend`,
+      logGroupName: createLogGroupName(this.projectName, environment),
       retention: logs.RetentionDays.ONE_WEEK,
       removalPolicy: cdk.RemovalPolicy.DESTROY,
     });
 
     // タスク定義を作成
     const taskDefinition = new ecs.FargateTaskDefinition(this, 'BackendTaskDefinition', {
-      family: `${this.projectName}-${environment}-BackendTaskDefinition`,
+      family: createEcsTaskDefinitionName(this.projectName, environment),
       cpu: cpu,
       memoryLimitMiB: memory,
     });
@@ -178,7 +179,7 @@ export class BackendStack extends cdk.Stack {
     this.service = new ecs.FargateService(this, 'BackendService', {
       cluster: this.cluster,
       taskDefinition: taskDefinition,
-      serviceName: `${this.projectName}-${environment}-BackendService`,
+      serviceName: createEcsServiceName(this.projectName, environment),
       desiredCount: desiredCount,
       assignPublicIp: costLevel === 'minimal', // minimalの場合はパブリックIP割り当て
       vpcSubnets: {
@@ -307,11 +308,7 @@ export class BackendStack extends cdk.Stack {
   private getVpc(environment: string): ec2.IVpc {
     // NetworkStackで作成されたVPCを取得
     return ec2.Vpc.fromLookup(this, 'ImportedVpc', {
-      tags: {
-        Project: this.projectName,
-        Environment: environment,
-        StackType: 'Network',
-      },
+      tags: createVpcLookupTags(this.projectName, environment),
     });
   }
 
