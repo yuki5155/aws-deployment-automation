@@ -138,8 +138,8 @@ export class BackendStack extends cdk.Stack {
         command: ['CMD-SHELL', `curl -f http://localhost:${containerPort}/health || exit 1`],
         interval: cdk.Duration.seconds(30),
         timeout: cdk.Duration.seconds(5),
-        retries: 1,
-        startPeriod: cdk.Duration.seconds(60),
+        retries: 1, // より寛容に設定
+        startPeriod: cdk.Duration.seconds(120), // 起動時間を長く
       },
     });
 
@@ -273,35 +273,114 @@ export class BackendStack extends cdk.Stack {
     // 環境変数やコンテキストから既存リポジトリの存在状況を判定
     // GitHub Actionsで事前にチェックした結果を使用
     const repositoryExists = this.node.tryGetContext('repositoryExists');
+    const forceRecreate = this.node.tryGetContext('forceRecreateRepository');
+    
+    // デバッグ情報を出力
+    console.log(`🔍 Repository existence check: repositoryExists=${repositoryExists}`);
+    console.log(`🔍 Force recreate flag: forceRecreate=${forceRecreate}`);
     
     if (repositoryExists === 'true') {
-      // 既存のリポジトリを使用
+      // 既存リポジトリの妥当性をチェック
+      const isValidRepository = this.validateExistingRepository(repositoryName);
+      
+      if (!isValidRepository || forceRecreate === 'true') {
+        console.log(`⚠️ Invalid or incompatible repository detected: ${repositoryName}`);
+        console.log(`🗑️ Will recreate repository with correct template settings`);
+        
+        // 古いリポジトリを削除して新規作成
+        return this.recreateRepository(repositoryName);
+      }
+      
+      // 有効なリポジトリの場合、既存のリポジトリを使用
       const existingRepository = ecr.Repository.fromRepositoryName(this, 'ExistingRepository', repositoryName);
-      console.log(`✅ Using existing repository: ${repositoryName}`);
+      console.log(`✅ Using validated existing repository: ${repositoryName}`);
+      
+      // 既存リポジトリを使用する場合、イメージの存在も確認
+      const hasImages = this.node.tryGetContext('hasImages');
+      if (hasImages !== 'true') {
+        console.log(`⚠️ WARNING: Using existing repository but image existence not confirmed`);
+        console.log(`ℹ️ This may cause ECS deployment failures`);
+      }
+      
       return { repository: existingRepository, isNewRepository: false };
     } else {
       // 新規作成
-      const newRepository = new ecr.Repository(this, 'BackendRepository', {
-        repositoryName: repositoryName,
-        removalPolicy: cdk.RemovalPolicy.DESTROY,
-        imageScanOnPush: true,
-        lifecycleRules: [
-          {
-            description: 'Keep last 10 images',
-            maxImageCount: 10,
-          },
-        ],
-      });
-      console.log(`🆕 Created new repository: ${repositoryName}`);
-      return { repository: newRepository, isNewRepository: true };
+      return this.createNewRepository(repositoryName);
     }
   }
 
+  private validateExistingRepository(repositoryName: string): boolean {
+    // GitHub Actionsでのプリチェック結果を使用
+    const repositoryValidation = this.node.tryGetContext('repositoryValidation');
+    
+    console.log(`🔍 Repository validation result: ${repositoryValidation}`);
+    
+    if (repositoryValidation === 'invalid') {
+      console.log(`❌ Repository ${repositoryName} was created by different template or has incompatible settings`);
+      return false;
+    }
+    
+    if (repositoryValidation === 'valid') {
+      console.log(`✅ Repository ${repositoryName} is compatible with this template`);
+      return true;
+    }
+    
+    // 不明な場合は慎重に無効として扱う
+    console.log(`⚠️ Repository validation status unknown, treating as invalid for safety`);
+    return false;
+  }
+
+  private recreateRepository(repositoryName: string): { repository: ecr.IRepository; isNewRepository: boolean } {
+    console.log(`🔄 Recreating repository: ${repositoryName}`);
+    console.log(`ℹ️ Note: Old repository should be deleted via GitHub Actions pre-process`);
+    
+    // 新しいリポジトリを作成（古いものは事前に削除済み想定）
+    return this.createNewRepository(repositoryName);
+  }
+
+  private createNewRepository(repositoryName: string): { repository: ecr.IRepository; isNewRepository: boolean } {
+    const newRepository = new ecr.Repository(this, 'BackendRepository', {
+      repositoryName: repositoryName,
+      removalPolicy: cdk.RemovalPolicy.DESTROY,
+      imageScanOnPush: true,
+      lifecycleRules: [
+        {
+          description: 'Keep last 10 images',
+          maxImageCount: 10,
+        },
+      ],
+      // このテンプレートで作成されたことを示すタグを追加
+    });
+
+    // テンプレート識別用のタグを追加
+    cdk.Tags.of(newRepository).add('CreatedBy', 'automation-deploy-template');
+    cdk.Tags.of(newRepository).add('TemplateVersion', '1.0');
+    cdk.Tags.of(newRepository).add('Component', 'Backend');
+    cdk.Tags.of(newRepository).add('Project', this.projectName);
+    
+    console.log(`🆕 Created new repository with template tags: ${repositoryName}`);
+    return { repository: newRepository, isNewRepository: true };
+  }
+
   private checkRepositoryImages(repositoryName: string): boolean {
-    // 既存のリポジトリが存在する場合は、イメージがあると仮定
-    // より厳密なチェックが必要な場合は、AWS SDK を使ってイメージ一覧を取得
-    console.log(`✅ Repository ${repositoryName} exists, assuming images are available`);
-    console.log(`ℹ️ If deployment fails, ensure images are pushed to ECR`);
+    // Context から明示的にイメージの存在を確認
+    const hasImages = this.node.tryGetContext('hasImages');
+    
+    if (hasImages === 'false') {
+      console.log(`❌ No images found in repository ${repositoryName}`);
+      console.log(`🏗️ Switching to ECR-only mode`);
+      return false;
+    }
+    
+    // デフォルトでは慎重にfalseを返す（初回デプロイ想定）
+    if (hasImages !== 'true') {
+      console.log(`⚠️ Image existence not confirmed for ${repositoryName}`);
+      console.log(`🏗️ Defaulting to ECR-only mode for safety`);
+      console.log(`ℹ️ Use --context hasImages=true if images exist`);
+      return false;
+    }
+    
+    console.log(`✅ Images confirmed to exist in ${repositoryName}`);
     return true;
   }
 

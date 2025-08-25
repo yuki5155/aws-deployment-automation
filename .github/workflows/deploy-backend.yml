@@ -148,6 +148,7 @@ jobs:
       image-uri: ${{ steps.build-image.outputs.image-uri }}
       environment: ${{ steps.set-env.outputs.environment }}
       repository-exists: ${{ steps.check-ecr.outputs.repository-exists }}
+      validation-result: ${{ steps.validate-repository.outputs.validation-result }}
     
     steps:
       - name: Checkout code
@@ -189,6 +190,70 @@ jobs:
             echo "ℹ️ ECR repository will be created by ECS stack deployment"
             echo "repository-exists=false" >> $GITHUB_OUTPUT
           fi
+      
+      - name: Validate ECR repository template compatibility
+        id: validate-repository
+        if: steps.check-ecr.outputs.repository-exists == 'true'
+        run: |
+          ECR_REPOSITORY="${PROJECT_NAME}-${{ steps.set-env.outputs.environment }}-fastapi-backend"
+          
+          echo "=== Validating repository template compatibility ==="
+          echo "Repository name: $ECR_REPOSITORY"
+          
+          # Check if repository was created by this template
+          REPO_TAGS=$(aws ecr list-tags-for-resource --resource-arn $(aws ecr describe-repositories --repository-names $ECR_REPOSITORY --query 'repositories[0].repositoryArn' --output text) --query 'tags' --output json 2>/dev/null || echo '[]')
+          
+          echo "Repository tags: $REPO_TAGS"
+          
+          # Check for template identification tags
+          CREATED_BY=$(echo "$REPO_TAGS" | jq -r '.[] | select(.Key == "CreatedBy") | .Value' 2>/dev/null || echo "")
+          TEMPLATE_VERSION=$(echo "$REPO_TAGS" | jq -r '.[] | select(.Key == "TemplateVersion") | .Value' 2>/dev/null || echo "")
+          
+          echo "CreatedBy tag: '$CREATED_BY'"
+          echo "TemplateVersion tag: '$TEMPLATE_VERSION'"
+          
+          if [ "$CREATED_BY" = "automation-deploy-template" ]; then
+            echo "✅ Repository created by this template"
+            echo "validation-result=valid" >> $GITHUB_OUTPUT
+          elif [ -z "$CREATED_BY" ]; then
+            echo "⚠️ Repository has no CreatedBy tag - possibly created by different template"
+            echo "🤔 This could cause deployment issues"
+            echo "validation-result=unknown" >> $GITHUB_OUTPUT
+          else
+            echo "❌ Repository created by different template: $CREATED_BY"
+            echo "🗑️ Recommend recreating repository for compatibility"
+            echo "validation-result=invalid" >> $GITHUB_OUTPUT
+          fi
+      
+      - name: Cleanup incompatible repository
+        if: |
+          steps.check-ecr.outputs.repository-exists == 'true' && 
+          (steps.validate-repository.outputs.validation-result == 'invalid' || 
+           github.event.inputs.force_recreate == 'true')
+        run: |
+          ECR_REPOSITORY="${PROJECT_NAME}-${{ steps.set-env.outputs.environment }}-fastapi-backend"
+          
+          echo "=== Cleaning up incompatible repository ==="
+          echo "Repository name: $ECR_REPOSITORY"
+          echo "Validation result: ${{ steps.validate-repository.outputs.validation-result }}"
+          echo "Force recreate: ${{ github.event.inputs.force_recreate }}"
+          
+          # Delete all images first
+          echo "🗑️ Deleting all images in repository..."
+          aws ecr batch-delete-image \
+            --repository-name $ECR_REPOSITORY \
+            --image-ids "$(aws ecr list-images --repository-name $ECR_REPOSITORY --query 'imageIds' --output json)" \
+            2>/dev/null || echo "No images to delete"
+          
+          # Delete the repository
+          echo "🗑️ Deleting repository..."
+          aws ecr delete-repository --repository-name $ECR_REPOSITORY --force
+          
+          echo "✅ Repository deleted successfully"
+          echo "🔄 New repository will be created with correct template settings"
+          
+          # Update outputs to reflect repository no longer exists
+          echo "repository-exists=false" >> $GITHUB_OUTPUT
       
       - name: Login to Amazon ECR
         if: steps.check-ecr.outputs.repository-exists == 'true'
@@ -334,7 +399,7 @@ jobs:
           echo "=== Deploying Backend Stack ==="
           
           # Prepare context parameters
-          CONTEXTS="--context environment=${{ github.event.inputs.environment }} --context costLevel=standard --context domainName=${{ secrets.BACKEND_DOMAIN_NAME }} --context containerPort=${{ github.event.inputs.container_port || 8000 }} --context repositoryExists=${{ needs.push-to-ecr.outputs.repository-exists }}"
+          CONTEXTS="--context environment=${{ github.event.inputs.environment }} --context costLevel=standard --context domainName=${{ secrets.BACKEND_DOMAIN_NAME }} --context containerPort=${{ github.event.inputs.container_port || 8000 }} --context repositoryExists=${{ needs.push-to-ecr.outputs.repository-exists }} --context repositoryValidation=${{ needs.push-to-ecr.outputs.validation-result || 'unknown' }} --context forceRecreateRepository=${{ github.event.inputs.force_recreate }}"
           
           echo "Context parameters: $CONTEXTS"
           echo "🔍 Automatic certificate and hosted zone detection enabled"
