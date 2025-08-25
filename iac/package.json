@@ -8,9 +8,9 @@
   },
   "scripts": {
     "build": "tsc --listFiles && npm run copy-files",
-    "copy-files": "mkdir -p bin lib && (test -d dist/bin && cp -f dist/bin/*.js dist/bin/*.d.ts bin/ || echo 'No bin files to copy') && (test -d dist/lib && cp -f dist/lib/*.js dist/lib/*.d.ts lib/ || echo 'No lib files to copy')",
+    "copy-files": "mkdir -p bin lib && (test -d dist/bin && cp -f dist/bin/*.js dist/bin/*.d.ts bin/ || echo 'No bin files to copy') && (test -d dist/lib && cp -rf dist/lib/* lib/ || echo 'No lib files to copy')",
     "build:verbose": "tsc --listFiles --diagnostics && npm run copy-files",
-    "clean": "rm -rf dist bin/*.js bin/*.d.ts lib/*.js lib/*.d.ts",
+    "clean": "rm -rf dist bin/*.js bin/*.d.ts lib/*.js lib/*.d.ts lib/config",
     "watch": "tsc -w",
     "test": "jest",
     "cdk": "cdk"
