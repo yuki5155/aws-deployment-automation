@@ -77,27 +77,13 @@ jobs:
           npm run clean
           echo "=== Building TypeScript files ==="
           npm run build
-          echo "=== Checking if config files were compiled ==="
-          if [ ! -f "lib/config/env.js" ]; then
-            echo "⚠️ lib/config/env.js missing, attempting manual compilation..."
-            # Try to compile config files directly
-            npx tsc lib/config/env.ts --outDir dist/lib/config --module commonjs --target ES2020 --declaration || echo "Manual compilation failed"
-            npx tsc lib/config/constants.ts --outDir dist/lib/config --module commonjs --target ES2020 --declaration || echo "Manual compilation failed"
-            # Force copy if dist files exist
-            if [ -f "dist/lib/config/env.js" ]; then
-              mkdir -p lib/config
-              cp dist/lib/config/* lib/config/ 2>/dev/null || echo "Copy failed"
-            fi
-          fi
-          echo "=== Build completed, checking output ==="
-          echo "Contents of dist directory:"
-          ls -la dist/ 2>/dev/null || echo "dist directory not found"
-          echo "Contents of dist/lib:"
-          ls -la dist/lib/ 2>/dev/null || echo "dist/lib directory not found"
-          echo "Contents of lib directory after build:"
-          ls -la lib/ 2>/dev/null || echo "lib directory not found"
-          echo "Contents of lib/config:"
-          ls -la lib/config/ 2>/dev/null || echo "lib/config directory not found"
+          echo "=== Debug: Checking what was actually compiled ==="
+          echo "TypeScript source files:"
+          find . -name "*.ts" -not -path "./node_modules/*" | sort
+          echo "Compiled JavaScript files in dist:"
+          find dist -name "*.js" 2>/dev/null | sort || echo "No JS files in dist"
+          echo "Final JavaScript files in working directory:"
+          find bin lib -name "*.js" 2>/dev/null | sort || echo "No JS files in working directory"
         env:
           ENVIRONMENT: ${{ github.event.inputs.environment }}
           COST_LEVEL: ${{ github.event.inputs.cost_level }}
