@@ -1,32 +1,21 @@
 #!/usr/bin/env node
 import * as cdk from 'aws-cdk-lib';
 import { FrontendStack } from '../lib/frontend-stack';
+import { getProjectName, getEnvironment, getCostLevel, getDomainName, getCdkDefaultAccount, getCdkDefaultRegion, validateCostLevel } from '../lib/config/env';
 
 const app = new cdk.App();
-
-// プロジェクト名を環境変数から取得
-function getProjectName(): string {
-  const projectName = process.env.PROJECT_NAME;
-  if (!projectName) {
-    throw new Error('PROJECT_NAME environment variable is required');
-  }
-  return projectName;
-}
 
 const projectName = getProjectName();
 
 // Context から設定を取得
-const environment = app.node.tryGetContext('environment') || process.env.ENVIRONMENT || 'stg';
-const costLevel = app.node.tryGetContext('costLevel') || process.env.COST_LEVEL || 'standard';
-const domainName = app.node.tryGetContext('domainName') || process.env.FRONTEND_DOMAIN_NAME;
+const environment = getEnvironment(app, 'stg');
+const costLevel = getCostLevel(app);
+const domainName = getDomainName(app, 'FRONTEND_DOMAIN_NAME');
 
 const stackName = `${projectName}-${environment}-FrontendStack`;
 
 // バリデーション
-const validCostLevels = ['minimal', 'standard', 'high-availability'];
-if (!validCostLevels.includes(costLevel)) {
-  throw new Error(`Invalid COST_LEVEL: ${costLevel}. Valid options are: ${validCostLevels.join(', ')}`);
-}
+validateCostLevel(costLevel);
 
 console.log(`Project Name: ${projectName}`);
 console.log(`Environment: ${environment}`);
@@ -49,8 +38,8 @@ if (domainName) {
 // スタック作成
 const frontendStack = new FrontendStack(app, stackName, {
   env: {
-    account: process.env.CDK_DEFAULT_ACCOUNT,
-    region: process.env.CDK_DEFAULT_REGION || 'ap-northeast-1',
+    account: getCdkDefaultAccount(),
+    region: getCdkDefaultRegion(),
   },
   projectName,
   environment,

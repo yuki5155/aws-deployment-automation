@@ -2,42 +2,25 @@
 import * as cdk from 'aws-cdk-lib';
 import * as path from 'path';
 import { BackendStack } from '../lib/backend-stack';
-
-// プロジェクト名を環境変数から取得
-function getProjectName(): string {
-  const projectName = process.env.PROJECT_NAME;
-  if (!projectName) {
-    throw new Error('PROJECT_NAME environment variable is required');
-  }
-  return projectName;
-}
+import { getProjectName, getEnvironment, getCostLevel, getDomainName, getContainerPort, getImageTag, getCpu, getMemory, getDesiredCount, getCdkDefaultAccount, getCdkDefaultRegion, validateCostLevel } from '../lib/config/env';
 
 const app = new cdk.App();
 const projectName = getProjectName();
 
 // Context から設定を取得
-const environment = app.node.tryGetContext('environment') || process.env.ENVIRONMENT || 'dev';
-const costLevel = app.node.tryGetContext('costLevel') || process.env.COST_LEVEL || 'standard';
-const domainName = app.node.tryGetContext('domainName') || process.env.DOMAIN_NAME;
-const containerPort = (() => {
-  const contextPort = app.node.tryGetContext('containerPort');
-  if (contextPort !== undefined) {
-    return typeof contextPort === 'number' ? contextPort : parseInt(contextPort.toString());
-  }
-  return process.env.CONTAINER_PORT ? parseInt(process.env.CONTAINER_PORT) : 8000;
-})();
-const imageTag = process.env.IMAGE_TAG || 'latest';
-const cpu = process.env.CPU ? parseInt(process.env.CPU) : 256;
-const memory = process.env.MEMORY ? parseInt(process.env.MEMORY) : 512;
-const desiredCount = process.env.DESIRED_COUNT ? parseInt(process.env.DESIRED_COUNT) : 1;
+const environment = getEnvironment(app, 'dev');
+const costLevel = getCostLevel(app);
+const domainName = getDomainName(app);
+const containerPort = getContainerPort(app);
+const imageTag = getImageTag();
+const cpu = getCpu();
+const memory = getMemory();
+const desiredCount = getDesiredCount();
 
 const stackName = `${projectName}-${environment}-BackendStack`;
 
 // バリデーション
-const validCostLevels = ['minimal', 'standard', 'high-availability'];
-if (!validCostLevels.includes(costLevel)) {
-  throw new Error(`Invalid costLevel: ${costLevel}. Valid options are: ${validCostLevels.join(', ')}`);
-}
+validateCostLevel(costLevel);
 
 console.log('=========================');
 console.log(`Project Name: ${projectName}`);
@@ -68,7 +51,7 @@ try {
 
     /* Uncomment the next line to specialize this stack for the AWS Account
      * and Region that are implied by the current CLI configuration. */
-    env: { account: process.env.CDK_DEFAULT_ACCOUNT, region: process.env.CDK_DEFAULT_REGION },
+    env: { account: getCdkDefaultAccount(), region: getCdkDefaultRegion() },
 
     /* Uncomment the next line if you know exactly what Account and Region you
      * want to deploy the stack to. */
