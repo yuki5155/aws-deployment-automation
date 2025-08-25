@@ -270,30 +270,18 @@ export class BackendStack extends cdk.Stack {
   }
 
   private createOrGetRepository(repositoryName: string): { repository: ecr.IRepository; isNewRepository: boolean } {
-    // 環境変数やコンテキストから既存リポジトリの存在状況を判定
-    // GitHub Actionsで事前にチェックした結果を使用
-    const repositoryExists = this.node.tryGetContext('repositoryExists');
+    // GitHub Actionsから既存スタックの存在状況を取得
+    const stackExists = this.node.tryGetContext('stackExists');
     const forceRecreate = this.node.tryGetContext('forceRecreateRepository');
     
     // デバッグ情報を出力
-    console.log(`🔍 Repository existence check: repositoryExists=${repositoryExists}`);
+    console.log(`🔍 Stack existence check: stackExists=${stackExists}`);
     console.log(`🔍 Force recreate flag: forceRecreate=${forceRecreate}`);
     
-    if (repositoryExists === 'true') {
-      // 既存リポジトリの妥当性をチェック
-      const isValidRepository = this.validateExistingRepository(repositoryName);
-      
-      if (!isValidRepository || forceRecreate === 'true') {
-        console.log(`⚠️ Invalid or incompatible repository detected: ${repositoryName}`);
-        console.log(`🗑️ Will recreate repository with correct template settings`);
-        
-        // 古いリポジトリを削除して新規作成
-        return this.recreateRepository(repositoryName);
-      }
-      
-      // 有効なリポジトリの場合、既存のリポジトリを使用
+    if (stackExists === 'true' && forceRecreate !== 'true') {
+      // 既存スタックがある場合、既存のリポジトリを使用
       const existingRepository = ecr.Repository.fromRepositoryName(this, 'ExistingRepository', repositoryName);
-      console.log(`✅ Using validated existing repository: ${repositoryName}`);
+      console.log(`✅ Using existing repository from stack: ${repositoryName}`);
       
       // 既存リポジトリを使用する場合、イメージの存在も確認
       const hasImages = this.node.tryGetContext('hasImages');
@@ -304,39 +292,17 @@ export class BackendStack extends cdk.Stack {
       
       return { repository: existingRepository, isNewRepository: false };
     } else {
-      // 新規作成
+      // 新規作成（初回デプロイまたは強制再作成）
+      if (forceRecreate === 'true') {
+        console.log(`🔄 Force recreate requested: ${repositoryName}`);
+      } else {
+        console.log(`🆕 First deployment - creating new repository: ${repositoryName}`);
+      }
       return this.createNewRepository(repositoryName);
     }
   }
 
-  private validateExistingRepository(repositoryName: string): boolean {
-    // GitHub Actionsでのプリチェック結果を使用
-    const repositoryValidation = this.node.tryGetContext('repositoryValidation');
-    
-    console.log(`🔍 Repository validation result: ${repositoryValidation}`);
-    
-    if (repositoryValidation === 'invalid') {
-      console.log(`❌ Repository ${repositoryName} was created by different template or has incompatible settings`);
-      return false;
-    }
-    
-    if (repositoryValidation === 'valid') {
-      console.log(`✅ Repository ${repositoryName} is compatible with this template`);
-      return true;
-    }
-    
-    // 不明な場合は慎重に無効として扱う
-    console.log(`⚠️ Repository validation status unknown, treating as invalid for safety`);
-    return false;
-  }
 
-  private recreateRepository(repositoryName: string): { repository: ecr.IRepository; isNewRepository: boolean } {
-    console.log(`🔄 Recreating repository: ${repositoryName}`);
-    console.log(`ℹ️ Note: Old repository should be deleted via GitHub Actions pre-process`);
-    
-    // 新しいリポジトリを作成（古いものは事前に削除済み想定）
-    return this.createNewRepository(repositoryName);
-  }
 
   private createNewRepository(repositoryName: string): { repository: ecr.IRepository; isNewRepository: boolean } {
     const newRepository = new ecr.Repository(this, 'BackendRepository', {
