@@ -308,6 +308,7 @@ export class BackendStack extends cdk.Stack {
     const newRepository = new ecr.Repository(this, 'BackendRepository', {
       repositoryName: repositoryName,
       removalPolicy: cdk.RemovalPolicy.DESTROY,
+      autoDeleteImages: true, // CloudFormation削除時にイメージも自動削除
       imageScanOnPush: true,
       lifecycleRules: [
         {
