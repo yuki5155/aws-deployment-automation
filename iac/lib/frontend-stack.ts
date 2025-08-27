@@ -8,6 +8,7 @@ import * as targets from 'aws-cdk-lib/aws-route53-targets';
 import * as iam from 'aws-cdk-lib/aws-iam';
 import * as cr from 'aws-cdk-lib/custom-resources';
 import { Construct } from 'constructs';
+import { createCloudFrontComment, createS3BucketNameFromStack } from './config/constants';
 
 export interface FrontendStackProps extends cdk.StackProps {
   environment: string;
@@ -29,9 +30,9 @@ export class FrontendStack extends cdk.Stack {
 
     const { environment, costLevel, domainName, autoDetectResources, projectName } = props;
 
-    // Create a unique suffix to avoid bucket name conflicts
-    const uniqueSuffix = Math.random().toString(36).substring(2, 8);
-    const bucketName = `${projectName}-${environment}-frontend-${this.account}-${this.region}-${uniqueSuffix}`;
+    // Create bucket name with global uniqueness (includes account and region)
+    // アカウントIDとリージョンだけで十分にユニークになるため、乱数は不要
+    const bucketName = createS3BucketNameFromStack(this, projectName, environment, 'frontend');
 
     // S3 bucket for hosting static files
     const bucket = new s3.Bucket(this, 'FrontendBucket', {
@@ -179,7 +180,7 @@ export class FrontendStack extends cdk.Stack {
             ? cloudfront.PriceClass.PRICE_CLASS_200
             : cloudfront.PriceClass.PRICE_CLASS_ALL,
           enableIpv6: costLevel !== 'minimal',
-          comment: `${projectName} ${environment} Frontend Distribution with custom domain: ${domainName}`,
+          comment: createCloudFrontComment(projectName, environment, domainName),
         });
 
         // Route53 alias record for custom domain
@@ -247,7 +248,7 @@ export class FrontendStack extends cdk.Stack {
             ? cloudfront.PriceClass.PRICE_CLASS_200
             : cloudfront.PriceClass.PRICE_CLASS_ALL,
           enableIpv6: costLevel !== 'minimal',
-          comment: `${projectName} ${environment} Frontend Distribution (CloudFront default domain - auto-detection fallback)`,
+          comment: createCloudFrontComment(projectName, environment) + ' (auto-detection fallback)',
         });
 
         this.frontendUrl = `https://${distribution.distributionDomainName}`;
@@ -291,7 +292,7 @@ export class FrontendStack extends cdk.Stack {
           ? cloudfront.PriceClass.PRICE_CLASS_200
           : cloudfront.PriceClass.PRICE_CLASS_ALL,
         enableIpv6: costLevel !== 'minimal',
-        comment: `${projectName} ${environment} Frontend Distribution (CloudFront default domain)`,
+        comment: createCloudFrontComment(projectName, environment),
       });
 
       this.frontendUrl = `https://${distribution.distributionDomainName}`;

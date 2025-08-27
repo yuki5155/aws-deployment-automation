@@ -1,29 +1,19 @@
 #!/usr/bin/env node
 import * as cdk from 'aws-cdk-lib';
 import { NetworkStack } from '../lib/network-stack';
-
-// プロジェクト名を環境変数から取得
-function getProjectName(): string {
-  const projectName = process.env.PROJECT_NAME;
-  if (!projectName) {
-    throw new Error('PROJECT_NAME environment variable is required');
-  }
-  return projectName;
-}
+import { getProjectName, getEnvironment, getCostLevel, getCdkDefaultAccount, getCdkDefaultRegion, validateCostLevel } from '../lib/config/env';
+import { STACK_TYPES, createStackName, createDefaultTags } from '../lib/config/constants';
 
 const app = new cdk.App();
 const projectName = getProjectName();
 
 // 環境変数またはコンテキストから環境を取得（デフォルトはdev）
-const environment = app.node.tryGetContext('environment') || process.env.ENVIRONMENT || 'dev';
-const costLevel = app.node.tryGetContext('costLevel') || process.env.COST_LEVEL || 'standard';
-const stackName = `${projectName}-${environment}-NetworkStack`;
+const environment = getEnvironment(app);
+const costLevel = getCostLevel(app);
+const stackName = createStackName(projectName, environment, STACK_TYPES.NETWORK);
 
 // バリデーション
-const validCostLevels = ['minimal', 'standard', 'high-availability'];
-if (!validCostLevels.includes(costLevel)) {
-  throw new Error(`Invalid costLevel: ${costLevel}. Valid options are: ${validCostLevels.join(', ')}`);
-}
+validateCostLevel(costLevel);
 
 console.log(`Project Name: ${projectName}`);
 console.log(`Environment: ${environment}`);
@@ -42,19 +32,14 @@ try {
 
     /* Uncomment the next line to specialize this stack for the AWS Account
      * and Region that are implied by the current CLI configuration. */
-    env: { account: process.env.CDK_DEFAULT_ACCOUNT, region: process.env.CDK_DEFAULT_REGION },
+    env: { account: getCdkDefaultAccount(), region: getCdkDefaultRegion() },
 
     /* Uncomment the next line if you know exactly what Account and Region you
      * want to deploy the stack to. */
     // env: { account: '123456789012', region: 'us-east-1' },
 
     /* For more information, see https://docs.aws.amazon.com/cdk/latest/guide/environments.html */
-    tags: {
-      Project: projectName,
-      Environment: environment,
-      StackType: 'Network',
-      CostLevel: costLevel
-    }
+    tags: createDefaultTags(projectName, environment, STACK_TYPES.NETWORK, costLevel)
   });
 
   console.log(`Successfully created ${stackName} with cost level: ${costLevel}`);

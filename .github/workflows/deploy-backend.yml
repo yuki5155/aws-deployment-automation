@@ -147,7 +147,8 @@ jobs:
     outputs:
       image-uri: ${{ steps.build-image.outputs.image-uri }}
       environment: ${{ steps.set-env.outputs.environment }}
-      repository-exists: ${{ steps.check-ecr.outputs.repository-exists }}
+      stack-exists: ${{ steps.check-stack.outputs.stack-exists }}
+      repository-name: ${{ steps.get-repository.outputs.repository-name || steps.cleanup-repository.outputs.repository-name }}
     
     steps:
       - name: Checkout code
@@ -171,38 +172,100 @@ jobs:
           aws-region: ${{ secrets.AWS_REGION }}
           role-session-name: GitHubActions-Backend-ECR-${{ steps.set-env.outputs.environment }}
       
-      - name: Check ECR repository exists
-        id: check-ecr
+      - name: Check CloudFormation stack exists
+        id: check-stack
         run: |
-          ECR_REPOSITORY="${PROJECT_NAME}-${{ steps.set-env.outputs.environment }}-fastapi-backend"
+          STACK_NAME="${PROJECT_NAME}-${{ steps.set-env.outputs.environment }}-BackendStack"
           
-          echo "=== Checking ECR repository existence ==="
+          echo "=== Checking CloudFormation stack existence ==="
+          echo "Stack name: $STACK_NAME"
+          
+          # CloudFormationスタックの存在確認
+          if aws cloudformation describe-stacks --stack-name $STACK_NAME >/dev/null 2>&1; then
+            echo "✅ CloudFormation stack exists: $STACK_NAME"
+            echo "📦 Stack exists - proceeding with image build and push"
+            echo "stack-exists=true" >> $GITHUB_OUTPUT
+          else
+            echo "❌ CloudFormation stack does not exist: $STACK_NAME"
+            echo "🏗️ First deployment - infrastructure-only mode"
+            echo "ℹ️ ECR repository will be created by stack deployment"
+            echo "stack-exists=false" >> $GITHUB_OUTPUT
+          fi
+      
+      - name: Cleanup existing ECR repository (first deployment only)
+        id: cleanup-repository
+        if: steps.check-stack.outputs.stack-exists == 'false'
+        run: |
+          ECR_REPOSITORY="${PROJECT_NAME}-${{ steps.set-env.outputs.environment }}-backend"
+          
+          echo "=== Checking for existing ECR repository to cleanup ==="
           echo "Repository name: $ECR_REPOSITORY"
           
+          # 既存リポジトリの存在確認
           if aws ecr describe-repositories --repository-names $ECR_REPOSITORY >/dev/null 2>&1; then
-            echo "✅ ECR repository exists: $ECR_REPOSITORY"
-            echo "📦 Application image will be built and pushed"
-            echo "repository-exists=true" >> $GITHUB_OUTPUT
+            echo "🗑️ Found existing ECR repository - cleaning up for fresh deployment"
+            
+            # 全イメージを削除
+            echo "🗑️ Deleting all images in repository..."
+            aws ecr batch-delete-image \
+              --repository-name $ECR_REPOSITORY \
+              --image-ids "$(aws ecr list-images --repository-name $ECR_REPOSITORY --query 'imageIds' --output json)" \
+              2>/dev/null || echo "No images to delete"
+            
+            # リポジトリを削除
+            echo "🗑️ Deleting repository..."
+            aws ecr delete-repository --repository-name $ECR_REPOSITORY --force
+            
+            echo "✅ ECR repository cleaned up successfully"
+            echo "🔄 New repository will be created by CDK deployment"
           else
-            echo "❌ ECR repository does not exist: $ECR_REPOSITORY"
-            echo "🏗️ Infrastructure-only deployment will proceed"
-            echo "ℹ️ ECR repository will be created by ECS stack deployment"
-            echo "repository-exists=false" >> $GITHUB_OUTPUT
+            echo "✅ No existing ECR repository found - proceeding with fresh deployment"
+          fi
+          
+          echo "repository-name=$ECR_REPOSITORY" >> $GITHUB_OUTPUT
+      
+      - name: Get ECR repository name from stack
+        id: get-repository
+        if: steps.check-stack.outputs.stack-exists == 'true'
+        run: |
+          STACK_NAME="${PROJECT_NAME}-${{ steps.set-env.outputs.environment }}-BackendStack"
+          
+          echo "=== Getting ECR repository name from stack ==="
+          echo "Stack name: $STACK_NAME"
+          
+          # スタックからECRリポジトリ名を取得
+          ECR_REPOSITORY_URI=$(aws cloudformation describe-stacks \
+            --stack-name $STACK_NAME \
+            --query 'Stacks[0].Outputs[?OutputKey==`RepositoryUri`].OutputValue' \
+            --output text 2>/dev/null || echo "")
+          
+          if [ -n "$ECR_REPOSITORY_URI" ]; then
+            # リポジトリURIからリポジトリ名を抽出
+            ECR_REPOSITORY=$(echo $ECR_REPOSITORY_URI | cut -d'/' -f2)
+            echo "✅ Found ECR repository from stack: $ECR_REPOSITORY"
+            echo "repository-name=$ECR_REPOSITORY" >> $GITHUB_OUTPUT
+            echo "repository-uri=$ECR_REPOSITORY_URI" >> $GITHUB_OUTPUT
+          else
+            echo "⚠️ Could not find ECR repository URI in stack outputs"
+            # フォールバック: 標準的な命名規則を使用
+            ECR_REPOSITORY="${PROJECT_NAME}-${{ steps.set-env.outputs.environment }}-backend"
+            echo "📦 Using fallback repository name: $ECR_REPOSITORY"
+            echo "repository-name=$ECR_REPOSITORY" >> $GITHUB_OUTPUT
           fi
       
       - name: Login to Amazon ECR
-        if: steps.check-ecr.outputs.repository-exists == 'true'
+        if: steps.check-stack.outputs.stack-exists == 'true'
         id: login-ecr
         uses: aws-actions/amazon-ecr-login@v2
       
       - name: Build and push image
-        if: steps.check-ecr.outputs.repository-exists == 'true'
+        if: steps.check-stack.outputs.stack-exists == 'true'
         id: build-image
         run: |
           cd backend
           
-          # ECRリポジトリ名を環境から取得
-          ECR_REPOSITORY="${PROJECT_NAME}-${{ steps.set-env.outputs.environment }}-fastapi-backend"
+          # スタックから取得したECRリポジトリ名を使用
+          ECR_REPOSITORY="${{ steps.get-repository.outputs.repository-name }}"
           ECR_REGISTRY="${{ steps.login-ecr.outputs.registry }}"
           IMAGE_TAG="${{ github.sha }}"
           
@@ -333,17 +396,31 @@ jobs:
           cd iac
           echo "=== Deploying Backend Stack ==="
           
-          # Prepare context parameters
-          CONTEXTS="--context environment=${{ github.event.inputs.environment }} --context costLevel=standard --context domainName=${{ secrets.BACKEND_DOMAIN_NAME }} --context containerPort=${{ github.event.inputs.container_port || 8000 }} --context repositoryExists=${{ needs.push-to-ecr.outputs.repository-exists }}"
+          # Prepare context parameters - hasImages logic
+          HAS_IMAGES="false"
+          if [ "${{ needs.push-to-ecr.outputs.stack-exists }}" = "true" ] && [ "${{ needs.push-to-ecr.outputs.image-uri }}" != "" ]; then
+            echo "📦 Stack exists and image was pushed"
+            HAS_IMAGES="true"
+          elif [ "${{ needs.push-to-ecr.outputs.stack-exists }}" = "true" ]; then
+            echo "📦 Stack exists but no new image pushed (assuming images available)"
+            HAS_IMAGES="true"
+          else
+            echo "🏗️ No stack or no images - ECR-only mode"
+            HAS_IMAGES="false"
+          fi
+          
+          echo "Final hasImages value: $HAS_IMAGES"
+          
+          CONTEXTS="--context environment=${{ github.event.inputs.environment }} --context costLevel=standard --context domainName=${{ secrets.BACKEND_DOMAIN_NAME }} --context containerPort=${{ github.event.inputs.container_port || 8000 }} --context stackExists=${{ needs.push-to-ecr.outputs.stack-exists }} --context forceRecreateRepository=${{ github.event.inputs.force_recreate }} --context hasImages=$HAS_IMAGES"
           
           echo "Context parameters: $CONTEXTS"
           echo "🔍 Automatic certificate and hosted zone detection enabled"
           
-          # ECRリポジトリ存在状況をログに出力
-          if [ "${{ needs.push-to-ecr.outputs.repository-exists }}" = "true" ]; then
+          # スタック存在状況をログに出力
+          if [ "${{ needs.push-to-ecr.outputs.stack-exists }}" = "true" ]; then
             echo "📦 Application image available - deploying with latest image"
           else
-            echo "🏗️ No application image - deploying infrastructure only"
+            echo "🏗️ No existing stack - deploying infrastructure only"
             echo "ℹ️ ECR repository will be created for future application deployments"
           fi
           
@@ -399,7 +476,7 @@ jobs:
             echo "✅ Backend service is running successfully!"
           else
             echo "⚠️ Backend service may not be fully operational yet"
-            if [ "${{ needs.push-to-ecr.outputs.repository-exists }}" = "false" ]; then
+            if [ "${{ needs.push-to-ecr.outputs.stack-exists }}" = "false" ]; then
               echo "💡 To deploy application: push app changes or re-run workflow after ECR repository creation"
             fi
           fi
@@ -548,7 +625,7 @@ jobs:
     name: Update Backend Service
     runs-on: ubuntu-latest
     needs: [push-to-ecr]
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.push-to-ecr.outputs.repository-exists == 'true'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.push-to-ecr.outputs.stack-exists == 'true'
     environment: production
     
     permissions:
@@ -630,7 +707,7 @@ jobs:
           echo "Update Backend service: ${{ needs.update-backend-service.result }}"
           
           # ECRリポジトリ存在確認結果も表示
-          if [ "${{ needs.push-to-ecr.outputs.repository-exists }}" = "false" ]; then
+          if [ "${{ needs.push-to-ecr.outputs.stack-exists }}" = "false" ]; then
             echo ""
             echo "ℹ️ ECR repository was not found during this run"
             echo "   Consider deploying the Backend stack first to create the repository"

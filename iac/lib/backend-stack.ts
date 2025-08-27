@@ -9,6 +9,7 @@ import * as certificatemanager from 'aws-cdk-lib/aws-certificatemanager';
 import * as route53 from 'aws-cdk-lib/aws-route53';
 import * as route53targets from 'aws-cdk-lib/aws-route53-targets';
 import { Construct } from 'constructs';
+import { STACK_TYPES, createEcrRepositoryName, createEcsClusterName, createEcsServiceName, createEcsTaskDefinitionName, createLogGroupName, createVpcLookupTags } from './config/constants';
 
 export interface BackendStackProps extends cdk.StackProps {
   environment?: string;
@@ -46,7 +47,7 @@ export class BackendStack extends cdk.Stack {
     console.log(`Using cost level: ${costLevel}`);
 
     // ECRリポジトリ名を環境に基づいて生成
-    const ecrRepositoryName = `${this.projectName}-${environment}-fastapi-backend`;
+    const ecrRepositoryName = createEcrRepositoryName(this.projectName, environment);
 
     // ECRリポジトリを作成または取得
     const { repository, isNewRepository } = this.createOrGetRepository(ecrRepositoryName);
@@ -102,21 +103,21 @@ export class BackendStack extends cdk.Stack {
 
     // ECSクラスターを作成
     this.cluster = new ecs.Cluster(this, 'BackendCluster', {
-      clusterName: `${this.projectName}-${environment}-BackendCluster`,
+      clusterName: createEcsClusterName(this.projectName, environment),
       vpc: vpc,
       enableFargateCapacityProviders: true,
     });
 
     // CloudWatchログループを作成
     const logGroup = new logs.LogGroup(this, 'BackendLogGroup', {
-      logGroupName: `/ecs/${this.projectName}-${environment}-fastapi-backend`,
+      logGroupName: createLogGroupName(this.projectName, environment),
       retention: logs.RetentionDays.ONE_WEEK,
       removalPolicy: cdk.RemovalPolicy.DESTROY,
     });
 
     // タスク定義を作成
     const taskDefinition = new ecs.FargateTaskDefinition(this, 'BackendTaskDefinition', {
-      family: `${this.projectName}-${environment}-BackendTaskDefinition`,
+      family: createEcsTaskDefinitionName(this.projectName, environment),
       cpu: cpu,
       memoryLimitMiB: memory,
     });
@@ -137,8 +138,8 @@ export class BackendStack extends cdk.Stack {
         command: ['CMD-SHELL', `curl -f http://localhost:${containerPort}/health || exit 1`],
         interval: cdk.Duration.seconds(30),
         timeout: cdk.Duration.seconds(5),
-        retries: 1,
-        startPeriod: cdk.Duration.seconds(60),
+        retries: 1, // より寛容に設定
+        startPeriod: cdk.Duration.seconds(120), // 起動時間を長く
       },
     });
 
@@ -178,7 +179,7 @@ export class BackendStack extends cdk.Stack {
     this.service = new ecs.FargateService(this, 'BackendService', {
       cluster: this.cluster,
       taskDefinition: taskDefinition,
-      serviceName: `${this.projectName}-${environment}-BackendService`,
+      serviceName: createEcsServiceName(this.projectName, environment),
       desiredCount: desiredCount,
       assignPublicIp: costLevel === 'minimal', // minimalの場合はパブリックIP割り当て
       vpcSubnets: {
@@ -269,49 +270,101 @@ export class BackendStack extends cdk.Stack {
   }
 
   private createOrGetRepository(repositoryName: string): { repository: ecr.IRepository; isNewRepository: boolean } {
-    // 環境変数やコンテキストから既存リポジトリの存在状況を判定
-    // GitHub Actionsで事前にチェックした結果を使用
-    const repositoryExists = this.node.tryGetContext('repositoryExists');
+    // GitHub Actionsから既存スタックの存在状況を取得
+    const stackExists = this.node.tryGetContext('stackExists');
+    const forceRecreate = this.node.tryGetContext('forceRecreateRepository');
     
-    if (repositoryExists === 'true') {
-      // 既存のリポジトリを使用
+    // デバッグ情報を出力
+    console.log(`🔍 Stack existence check: stackExists=${stackExists}`);
+    console.log(`🔍 Force recreate flag: forceRecreate=${forceRecreate}`);
+    
+    if (stackExists === 'true' && forceRecreate !== 'true') {
+      // 既存スタックがある場合、既存のリポジトリを使用
       const existingRepository = ecr.Repository.fromRepositoryName(this, 'ExistingRepository', repositoryName);
-      console.log(`✅ Using existing repository: ${repositoryName}`);
+      console.log(`✅ Using existing repository from stack: ${repositoryName}`);
+      
+      // 既存リポジトリを使用する場合、イメージの存在も確認
+      const hasImages = this.node.tryGetContext('hasImages');
+      if (hasImages !== 'true') {
+        console.log(`⚠️ WARNING: Using existing repository but image existence not confirmed`);
+        console.log(`ℹ️ This may cause ECS deployment failures`);
+      }
+      
       return { repository: existingRepository, isNewRepository: false };
     } else {
-      // 新規作成
-      const newRepository = new ecr.Repository(this, 'BackendRepository', {
-        repositoryName: repositoryName,
-        removalPolicy: cdk.RemovalPolicy.DESTROY,
-        imageScanOnPush: true,
-        lifecycleRules: [
-          {
-            description: 'Keep last 10 images',
-            maxImageCount: 10,
-          },
-        ],
-      });
-      console.log(`🆕 Created new repository: ${repositoryName}`);
-      return { repository: newRepository, isNewRepository: true };
+      // 新規作成（初回デプロイまたは強制再作成）
+      if (forceRecreate === 'true') {
+        console.log(`🔄 Force recreate requested: ${repositoryName}`);
+      } else {
+        console.log(`🆕 First deployment - creating new repository: ${repositoryName}`);
+      }
+      return this.createNewRepository(repositoryName);
     }
   }
 
+
+
+  private createNewRepository(repositoryName: string): { repository: ecr.IRepository; isNewRepository: boolean } {
+    const newRepository = new ecr.Repository(this, 'BackendRepository', {
+      repositoryName: repositoryName,
+      removalPolicy: cdk.RemovalPolicy.DESTROY,
+      autoDeleteImages: true, // CloudFormation削除時にイメージも自動削除
+      imageScanOnPush: true,
+      lifecycleRules: [
+        {
+          description: 'Keep last 10 images',
+          maxImageCount: 10,
+        },
+      ],
+      // このテンプレートで作成されたことを示すタグを追加
+    });
+
+    // テンプレート識別用のタグを追加
+    cdk.Tags.of(newRepository).add('CreatedBy', 'automation-deploy-template');
+    cdk.Tags.of(newRepository).add('TemplateVersion', '1.0');
+    cdk.Tags.of(newRepository).add('Component', 'Backend');
+    cdk.Tags.of(newRepository).add('Project', this.projectName);
+    
+    console.log(`🆕 Created new repository with template tags: ${repositoryName}`);
+    return { repository: newRepository, isNewRepository: true };
+  }
+
   private checkRepositoryImages(repositoryName: string): boolean {
-    // 既存のリポジトリが存在する場合は、イメージがあると仮定
-    // より厳密なチェックが必要な場合は、AWS SDK を使ってイメージ一覧を取得
-    console.log(`✅ Repository ${repositoryName} exists, assuming images are available`);
-    console.log(`ℹ️ If deployment fails, ensure images are pushed to ECR`);
-    return true;
+    // Context から明示的にイメージの存在を確認
+    const hasImages = this.node.tryGetContext('hasImages');
+    const repositoryExists = this.node.tryGetContext('repositoryExists');
+    
+    console.log(`🔍 Image existence check: hasImages=${hasImages}, repositoryExists=${repositoryExists}`);
+    
+    if (hasImages === 'false') {
+      console.log(`❌ No images found in repository ${repositoryName}`);
+      console.log(`🏗️ Switching to ECR-only mode`);
+      return false;
+    }
+    
+    if (hasImages === 'true') {
+      console.log(`✅ Images explicitly confirmed to exist in ${repositoryName}`);
+      return true;
+    }
+    
+    // hasImagesが未設定の場合、repositoryExistsから推測
+    if (repositoryExists === 'true') {
+      console.log(`🤔 Image existence not explicitly confirmed, but repository exists`);
+      console.log(`✅ Assuming images are available (repository exists)`);
+      console.log(`ℹ️ Use --context hasImages=false to force ECR-only mode`);
+      return true; // 既存リポジトリがある場合はイメージありと推測
+    }
+    
+    // 新規リポジトリの場合
+    console.log(`🏗️ New repository detected, defaulting to ECR-only mode`);
+    console.log(`ℹ️ Use --context hasImages=true after pushing images`);
+    return false;
   }
 
   private getVpc(environment: string): ec2.IVpc {
     // NetworkStackで作成されたVPCを取得
     return ec2.Vpc.fromLookup(this, 'ImportedVpc', {
-      tags: {
-        Project: this.projectName,
-        Environment: environment,
-        StackType: 'Network',
-      },
+      tags: createVpcLookupTags(this.projectName, environment),
     });
   }
 
