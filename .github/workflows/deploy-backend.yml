@@ -149,6 +149,7 @@ jobs:
       environment: ${{ steps.set-env.outputs.environment }}
       stack-exists: ${{ steps.check-stack.outputs.stack-exists }}
       repository-name: ${{ steps.get-repository.outputs.repository-name || steps.cleanup-repository.outputs.repository-name }}
+      repository-exists: ${{ steps.get-repository.outputs.repository-exists || 'false' }}
     
     steps:
       - name: Checkout code
@@ -239,27 +240,49 @@ jobs:
             --query 'Stacks[0].Outputs[?OutputKey==`RepositoryUri`].OutputValue' \
             --output text 2>/dev/null || echo "")
           
-          if [ -n "$ECR_REPOSITORY_URI" ]; then
+          if [ -n "$ECR_REPOSITORY_URI" ] && [ "$ECR_REPOSITORY_URI" != "None" ]; then
             # リポジトリURIからリポジトリ名を抽出
             ECR_REPOSITORY=$(echo $ECR_REPOSITORY_URI | cut -d'/' -f2)
             echo "✅ Found ECR repository from stack: $ECR_REPOSITORY"
-            echo "repository-name=$ECR_REPOSITORY" >> $GITHUB_OUTPUT
-            echo "repository-uri=$ECR_REPOSITORY_URI" >> $GITHUB_OUTPUT
+            
+            # 実際にECRリポジトリが存在するか確認
+            if aws ecr describe-repositories --repository-names $ECR_REPOSITORY >/dev/null 2>&1; then
+              echo "✅ ECR repository exists and is accessible: $ECR_REPOSITORY"
+              echo "repository-name=$ECR_REPOSITORY" >> $GITHUB_OUTPUT
+              echo "repository-uri=$ECR_REPOSITORY_URI" >> $GITHUB_OUTPUT
+              echo "repository-exists=true" >> $GITHUB_OUTPUT
+            else
+              echo "❌ ECR repository found in stack outputs but does not exist in AWS: $ECR_REPOSITORY"
+              echo "🔄 This requires ECR repository recreation"
+              echo "repository-name=$ECR_REPOSITORY" >> $GITHUB_OUTPUT
+              echo "repository-exists=false" >> $GITHUB_OUTPUT
+            fi
           else
             echo "⚠️ Could not find ECR repository URI in stack outputs"
             # フォールバック: 標準的な命名規則を使用
             ECR_REPOSITORY="${PROJECT_NAME}-${{ steps.set-env.outputs.environment }}-backend"
             echo "📦 Using fallback repository name: $ECR_REPOSITORY"
-            echo "repository-name=$ECR_REPOSITORY" >> $GITHUB_OUTPUT
+            
+            # フォールバック名でECRリポジトリの存在確認
+            if aws ecr describe-repositories --repository-names $ECR_REPOSITORY >/dev/null 2>&1; then
+              echo "✅ Fallback ECR repository exists: $ECR_REPOSITORY"
+              echo "repository-name=$ECR_REPOSITORY" >> $GITHUB_OUTPUT
+              echo "repository-exists=true" >> $GITHUB_OUTPUT
+            else
+              echo "❌ No ECR repository found with fallback name: $ECR_REPOSITORY"
+              echo "🔄 This requires ECR repository recreation"
+              echo "repository-name=$ECR_REPOSITORY" >> $GITHUB_OUTPUT
+              echo "repository-exists=false" >> $GITHUB_OUTPUT
+            fi
           fi
       
       - name: Login to Amazon ECR
-        if: steps.check-stack.outputs.stack-exists == 'true'
+        if: steps.check-stack.outputs.stack-exists == 'true' && steps.get-repository.outputs.repository-exists == 'true'
         id: login-ecr
         uses: aws-actions/amazon-ecr-login@v2
       
       - name: Build and push image
-        if: steps.check-stack.outputs.stack-exists == 'true'
+        if: steps.check-stack.outputs.stack-exists == 'true' && steps.get-repository.outputs.repository-exists == 'true'
         id: build-image
         run: |
           cd backend
@@ -401,11 +424,11 @@ jobs:
           if [ "${{ needs.push-to-ecr.outputs.stack-exists }}" = "true" ] && [ "${{ needs.push-to-ecr.outputs.image-uri }}" != "" ]; then
             echo "📦 Stack exists and image was pushed"
             HAS_IMAGES="true"
-          elif [ "${{ needs.push-to-ecr.outputs.stack-exists }}" = "true" ]; then
-            echo "📦 Stack exists but no new image pushed (assuming images available)"
+          elif [ "${{ needs.push-to-ecr.outputs.stack-exists }}" = "true" ] && [ "${{ needs.push-to-ecr.outputs.repository-exists }}" = "true" ]; then
+            echo "📦 Stack exists and ECR repository exists (assuming images available)"
             HAS_IMAGES="true"
           else
-            echo "🏗️ No stack or no images - ECR-only mode"
+            echo "🏗️ No stack, no ECR repository, or no images - ECR-only mode"
             HAS_IMAGES="false"
           fi
           
