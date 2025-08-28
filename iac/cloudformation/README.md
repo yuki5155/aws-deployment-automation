@@ -85,7 +85,7 @@ CloudFormationの出力を使用して、GitHubリポジトリのSecretsを設�
 2. 以下のSecretsを追加：
    - `AWS_ROLE_TO_ASSUME`: 出力の **RoleArn** の値
    - `AWS_REGION`: デプロイしたリージョン（例: `ap-northeast-1`）
-   - `BACKEND_DOMAIN_NAME`: バックエンドAPI用ドメイン（例: `api.yourdomain.com`）
+   - `ROOT_DOMAIN`: ルートドメイン（例: `yourdomain.com`）- 環境ごとのサブドメインが自動生成される
 
 ## パラメータ詳細
 

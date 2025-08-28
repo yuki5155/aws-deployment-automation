@@ -37,8 +37,23 @@ GitHub ActionsでのCI/CDデプロイを使用する場合、以下のSecretsを
 
 | Secret名 | 説明 | 例 | 用途 |
 |----------|------|-----|------|
-| `BACKEND_DOMAIN_NAME` | バックエンドAPI用ドメイン名 | `api.yourdomain.com` | カスタムドメインでのバックエンドデプロイ |
-| `FRONTEND_DOMAIN_NAME` | フロントエンド用ドメイン名 | `app.yourdomain.com` | カスタムドメインでのフロントエンドデプロイ |
+| `ROOT_DOMAIN` | ルートドメイン名 | `yourdomain.com` | カスタムドメインでのデプロイ（環境ごとのサブドメインが自動生成される） |
+
+### 📡 環境ごとのドメイン構成
+
+`ROOT_DOMAIN` を設定すると、以下の形式でドメインが自動生成されます：
+
+#### Dev環境
+- バックエンド: `devapi.{ROOT_DOMAIN}` (例: `devapi.yourdomain.com`)
+- フロントエンド: `dev.{ROOT_DOMAIN}` (例: `dev.yourdomain.com`)
+
+#### Stg環境
+- バックエンド: `stgapi.{ROOT_DOMAIN}` (例: `stgapi.yourdomain.com`)
+- フロントエンド: `stg.{ROOT_DOMAIN}` (例: `stg.yourdomain.com`)
+
+#### Prod環境
+- バックエンド: `api.{ROOT_DOMAIN}` (例: `api.yourdomain.com`)
+- フロントエンド: `{ROOT_DOMAIN}` (例: `yourdomain.com`)
 
 ### 🛠️ GitHub Secrets設定手順
 
@@ -81,10 +96,10 @@ npx cdk deploy prod-NetworkStack --app "node bin/network.js" --context environme
 
 ```bash
 # 開発環境
-npx cdk deploy dev-BackendStack --app "node bin/backend.js" --context environment=dev --context domainName=backend.yourdomain.com
+npx cdk deploy dev-BackendStack --app "node bin/backend.js" --context environment=dev --context rootDomain=yourdomain.com
 
 # 本番環境
-npx cdk deploy prod-BackendStack --app "node bin/backend.js" --context environment=prod --context domainName=api.yourdomain.com
+npx cdk deploy prod-BackendStack --app "node bin/backend.js" --context environment=prod --context rootDomain=yourdomain.com
 ```
 
 ### 3. フロントエンドスタックのデプロイ
@@ -104,10 +119,10 @@ npx cdk deploy prod-BackendStack --app "node bin/backend.js" --context environme
 #### 手動CDKデプロイ
 ```bash
 # 開発環境
-npx cdk deploy dev-FrontendStack --app "node bin/frontend.js" --context environment=dev --context domainName=app.yourdomain.com
+npx cdk deploy dev-FrontendStack --app "node bin/frontend.js" --context environment=dev --context rootDomain=yourdomain.com
 
 # 本番環境
-npx cdk deploy prod-FrontendStack --app "node bin/frontend.js" --context environment=prod --context domainName=yourdomain.com
+npx cdk deploy prod-FrontendStack --app "node bin/frontend.js" --context environment=prod --context rootDomain=yourdomain.com
 ```
 
 > **🚀 完全自動化**: フロントエンドデプロイでは、ドメイン名を指定するだけでSSL証明書作成・Route53設定まで全て自動で処理されます！
@@ -141,11 +156,13 @@ npx cdk deploy prod-FrontendStack --app "node bin/frontend.js" --context environ
 - `COST_LEVEL`: minimal, standard, high-availability
 - `AWS_REGION`: ap-northeast-1
 
-### バックエンド
-- `DOMAIN_NAME`: SSL証明書用ドメイン名
+### カスタムドメイン設定
+- `ROOT_DOMAIN`: ルートドメイン名（例: `yourdomain.com`）
 
-### フロントエンド
-- `FRONTEND_DOMAIN_NAME`: フロントエンド用ドメイン名（オプション）
+環境変数 `ROOT_DOMAIN` を設定すると、各環境で以下のドメインが自動生成されます：
+- Dev: バックエンド `devapi.yourdomain.com`, フロントエンド `dev.yourdomain.com`
+- Stg: バックエンド `stgapi.yourdomain.com`, フロントエンド `stg.yourdomain.com`  
+- Prod: バックエンド `api.yourdomain.com`, フロントエンド `yourdomain.com`
 
 ## トラブルシューティング
 
