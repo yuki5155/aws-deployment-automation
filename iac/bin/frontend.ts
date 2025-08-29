@@ -44,6 +44,7 @@ const frontendStack = new FrontendStack(app, stackName, {
     account: getCdkDefaultAccount(),
     region: getCdkDefaultRegion(),
   },
+  crossRegionReferences: true, // us-east-1の証明書参照を許可
   projectName,
   environment,
   costLevel: costLevel as 'minimal' | 'standard' | 'high-availability',
