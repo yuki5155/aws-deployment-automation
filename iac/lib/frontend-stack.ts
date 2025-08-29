@@ -107,17 +107,25 @@ export class FrontendStack extends cdk.Stack {
           })
         });
 
-        // バックエンドと同様に新しい証明書を作成
-        const hostedZone = route53.HostedZone.fromLookup(this, 'FrontendHostedZone', {
+        // CloudFront用証明書をus-east-1で作成
+        const certificateStack = new cdk.Stack(this, 'CertificateStack', {
+          env: {
+            account: this.account,
+            region: 'us-east-1', // CloudFront用は必ずus-east-1
+          },
+          stackName: `${this.stackName}-Certificate-USEast1`,
+        });
+
+        const usEast1HostedZone = route53.HostedZone.fromLookup(certificateStack, 'USEast1HostedZone', {
           domainName: rootDomain,
         });
 
-        const frontendCertificate = new certificatemanager.Certificate(this, 'FrontendCertificate', {
+        const cloudFrontCertificate = new certificatemanager.Certificate(certificateStack, 'CloudFrontCertificate', {
           domainName: domainName,
-          validation: certificatemanager.CertificateValidation.fromDns(hostedZone),
+          validation: certificatemanager.CertificateValidation.fromDns(usEast1HostedZone),
         });
 
-        finalCertificateArn = frontendCertificate.certificateArn;
+        finalCertificateArn = cloudFrontCertificate.certificateArn;
 
         // ホストゾーンの自動検出
         console.log(`🔍 Auto-detecting hosted zone for root domain: ${rootDomain}`);
