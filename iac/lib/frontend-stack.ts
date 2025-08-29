@@ -73,41 +73,8 @@ export class FrontendStack extends cdk.Stack {
       if (autoDetectResources) {
         console.log(`🔍 Auto-detecting resources for domain: ${domainName}`);
 
-        // 証明書の自動検出
-        console.log(`🔍 Auto-detecting certificate for domain: ${domainName}`);
-        
-        const certificateLookup = new cr.AwsCustomResource(this, 'CertificateLookup', {
-          onCreate: {
-            service: 'ACM',
-            action: 'listCertificates',
-            parameters: {
-              CertificateStatuses: ['ISSUED']
-            },
-            region: 'us-east-1', // CloudFront certificates must be in us-east-1
-            physicalResourceId: cr.PhysicalResourceId.of('CertificateLookup')
-          },
-          policy: cr.AwsCustomResourcePolicy.fromSdkCalls({
-            resources: cr.AwsCustomResourcePolicy.ANY_RESOURCE
-          })
-        });
-
-        // 証明書リストから該当ドメインを検索
-        const certificateFilterLookup = new cr.AwsCustomResource(this, 'CertificateFilterLookup', {
-          onCreate: {
-            service: 'ACM',
-            action: 'listCertificates',
-            parameters: {
-              CertificateStatuses: ['ISSUED']
-            },
-            region: 'us-east-1',
-            physicalResourceId: cr.PhysicalResourceId.of('CertificateFilterLookup')
-          },
-          policy: cr.AwsCustomResourcePolicy.fromSdkCalls({
-            resources: cr.AwsCustomResourcePolicy.ANY_RESOURCE
-          })
-        });
-
-        finalCertificateArn = certificateFilterLookup.getResponseField('CertificateSummaryList.0.CertificateArn');
+        // 証明書を新規作成（バックエンドと同様のアプローチ）
+        console.log(`🔍 Creating new certificate for domain: ${domainName}`);
 
         // ホストゾーンの自動検出
         console.log(`🔍 Auto-detecting hosted zone for root domain: ${rootDomain}`);
@@ -128,20 +95,28 @@ export class FrontendStack extends cdk.Stack {
 
         finalHostedZoneId = hostedZoneLookup.getResponseField('HostedZones.0.Id');
         actualHostedZoneId = finalHostedZoneId;
+
+        // ホストゾーンを取得して新しい証明書を作成
+        const hostedZone = route53.HostedZone.fromLookup(this, 'FrontendHostedZone', {
+          domainName: rootDomain,
+        });
+
+        // 新しいSSL証明書を作成（CloudFront用にus-east-1）
+        const sslCertificate = new certificatemanager.Certificate(this, 'FrontendCertificate', {
+          domainName: domainName,
+          validation: certificatemanager.CertificateValidation.fromDns(hostedZone),
+        });
+
+        finalCertificateArn = sslCertificate.certificateArn;
       }
 
       // 証明書とホストゾーンが利用可能な場合のみカスタムドメインを設定
       if (finalCertificateArn && finalHostedZoneId) {
-        console.log(`✅ Using auto-detected certificate and hosted zone for domain: ${domainName}`);
+        console.log(`✅ Using certificate and hosted zone for domain: ${domainName}`);
         console.log(`✅ Certificate ARN: ${finalCertificateArn}`);
         console.log(`✅ Hosted Zone ID: ${finalHostedZoneId}`);
 
-        // 証明書を参照
-        sslCertificate = certificatemanager.Certificate.fromCertificateArn(
-          this, 
-          'Certificate', 
-          finalCertificateArn
-        );
+        // 直接作成した証明書を使用
 
         actualHostedZoneId = finalHostedZoneId;
 
