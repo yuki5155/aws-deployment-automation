@@ -138,6 +138,7 @@ jobs:
         env:
           ENVIRONMENT: ${{ steps.params.outputs.environment }}
           COST_LEVEL: ${{ steps.params.outputs.cost_level }}
+          ROOT_DOMAIN: ${{ secrets.ROOT_DOMAIN }}
         run: |
           OUTPUTS_FILE="frontend-outputs-${{ steps.params.outputs.environment }}.json"
           npx cdk deploy --app "node bin/frontend.js" \
