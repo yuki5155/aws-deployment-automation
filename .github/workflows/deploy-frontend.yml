@@ -59,7 +59,7 @@ on:
 
 env:
   AWS_REGION: ${{ secrets.AWS_REGION }}
-  FRONTEND_DOMAIN_NAME: ${{ secrets.FRONTEND_DOMAIN_NAME }}
+  ROOT_DOMAIN: ${{ secrets.ROOT_DOMAIN }}
   PROJECT_NAME: ${{ secrets.PROJECT_NAME }}
 
 permissions:
@@ -127,7 +127,10 @@ jobs:
           ENVIRONMENT: ${{ steps.params.outputs.environment }}
           COST_LEVEL: ${{ steps.params.outputs.cost_level }}
         run: |
-          npx cdk diff --app "node bin/frontend.js" || true
+          npx cdk diff --app "node bin/frontend.js" \
+            --context environment=${{ steps.params.outputs.environment }} \
+            --context costLevel=${{ steps.params.outputs.cost_level }} \
+            --context rootDomain=${{ secrets.ROOT_DOMAIN }} || true
 
       - name: CDK Deploy
         if: steps.params.outputs.action == 'deploy' && github.event_name != 'pull_request'
@@ -138,6 +141,9 @@ jobs:
         run: |
           OUTPUTS_FILE="frontend-outputs-${{ steps.params.outputs.environment }}.json"
           npx cdk deploy --app "node bin/frontend.js" \
+            --context environment=${{ steps.params.outputs.environment }} \
+            --context costLevel=${{ steps.params.outputs.cost_level }} \
+            --context rootDomain=${{ secrets.ROOT_DOMAIN }} \
             --require-approval never \
             --outputs-file "${OUTPUTS_FILE}"
           
@@ -240,7 +246,11 @@ jobs:
           ENVIRONMENT: ${{ steps.params.outputs.environment }}
           COST_LEVEL: ${{ steps.params.outputs.cost_level }}
         run: |
-          npx cdk destroy --app "node bin/frontend.js" --force
+          npx cdk destroy --app "node bin/frontend.js" \
+            --context environment=${{ steps.params.outputs.environment }} \
+            --context costLevel=${{ steps.params.outputs.cost_level }} \
+            --context rootDomain=${{ secrets.ROOT_DOMAIN }} \
+            --force
 
       - name: Output deployment results
         if: steps.params.outputs.action == 'deploy' && github.event_name != 'pull_request' && env.FRONTEND_URL != ''
