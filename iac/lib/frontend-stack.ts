@@ -128,6 +128,10 @@ export class FrontendStack extends cdk.Stack {
 
         finalHostedZoneId = hostedZoneLookup.getResponseField('HostedZones.0.Id');
         actualHostedZoneId = finalHostedZoneId;
+        
+        console.log(`🔍 Auto-detection results:`);
+        console.log(`  Certificate ARN: ${finalCertificateArn || 'NOT_FOUND'}`);
+        console.log(`  Hosted Zone ID: ${finalHostedZoneId || 'NOT_FOUND'}`);
       }
 
       // 証明書とホストゾーンが利用可能な場合のみカスタムドメインを設定
@@ -199,11 +203,18 @@ export class FrontendStack extends cdk.Stack {
         console.log(`  Is root domain: ${isRootDomain}`);
         console.log(`  Record name: ${recordName || '(none - apex record)'}`);
 
+        console.log(`🔍 Creating A record:`);
+        console.log(`  Zone: ${hostedZone.zoneName}`);
+        console.log(`  Record name: ${recordName || '(root)'}`);
+        console.log(`  Target: CloudFront distribution`);
+        
         new route53.ARecord(this, 'FrontendAliasRecord', {
           zone: hostedZone,
           recordName: recordName,
           target: route53.RecordTarget.fromAlias(new targets.CloudFrontTarget(distribution)),
         });
+        
+        console.log(`✅ A record created successfully`);
 
         this.frontendUrl = `https://${domainName}`;
 
