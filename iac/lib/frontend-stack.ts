@@ -107,7 +107,17 @@ export class FrontendStack extends cdk.Stack {
           })
         });
 
-        finalCertificateArn = certificateFilterLookup.getResponseField('CertificateSummaryList.0.CertificateArn');
+        // バックエンドと同様に新しい証明書を作成
+        const hostedZone = route53.HostedZone.fromLookup(this, 'FrontendHostedZone', {
+          domainName: rootDomain,
+        });
+
+        const frontendCertificate = new certificatemanager.Certificate(this, 'FrontendCertificate', {
+          domainName: domainName,
+          validation: certificatemanager.CertificateValidation.fromDns(hostedZone),
+        });
+
+        finalCertificateArn = frontendCertificate.certificateArn;
 
         // ホストゾーンの自動検出
         console.log(`🔍 Auto-detecting hosted zone for root domain: ${rootDomain}`);
