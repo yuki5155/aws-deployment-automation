@@ -191,7 +191,7 @@ export class FrontendStack extends cdk.Stack {
 
         // ルートドメインかサブドメインかを判定
         const isRootDomain = domainName === rootDomain;
-        const recordName = isRootDomain ? undefined : domainParts.slice(0, -2).join('.');
+        const recordName = isRootDomain ? undefined : domainName.split('.')[0];
 
         console.log(`🔍 Domain analysis:`);
         console.log(`  Full domain: ${domainName}`);
