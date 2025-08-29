@@ -118,7 +118,9 @@ jobs:
       - name: CDK Bootstrap (if needed)
         working-directory: iac
         run: |
-          npx cdk bootstrap --app "node bin/frontend.js" || echo "Bootstrap may have failed, but continuing..."
+          # Acknowledge CDK telemetry notice to suppress warnings
+          npx cdk acknowledge 34892 2>/dev/null || true
+          npx cdk bootstrap --app "node bin/frontend.js" --all || echo "Bootstrap may have failed, but continuing..."
 
       - name: CDK Diff/Plan
         if: steps.params.outputs.action == 'diff' || steps.params.outputs.action == 'plan'
@@ -127,10 +129,13 @@ jobs:
           ENVIRONMENT: ${{ steps.params.outputs.environment }}
           COST_LEVEL: ${{ steps.params.outputs.cost_level }}
         run: |
+          # Acknowledge CDK telemetry notice to suppress warnings
+          npx cdk acknowledge 34892 2>/dev/null || true
           npx cdk diff --app "node bin/frontend.js" \
             --context environment=${{ steps.params.outputs.environment }} \
             --context costLevel=${{ steps.params.outputs.cost_level }} \
-            --context rootDomain=${{ secrets.ROOT_DOMAIN }} || true
+            --context rootDomain=${{ secrets.ROOT_DOMAIN }} \
+            --all || true
 
       - name: CDK Deploy
         if: steps.params.outputs.action == 'deploy' && github.event_name != 'pull_request'
@@ -140,13 +145,16 @@ jobs:
           COST_LEVEL: ${{ steps.params.outputs.cost_level }}
           ROOT_DOMAIN: ${{ secrets.ROOT_DOMAIN }}
         run: |
+          # Acknowledge CDK telemetry notice to suppress warnings
+          npx cdk acknowledge 34892 2>/dev/null || true
           OUTPUTS_FILE="frontend-outputs-${{ steps.params.outputs.environment }}.json"
           npx cdk deploy --app "node bin/frontend.js" \
             --context environment=${{ steps.params.outputs.environment }} \
             --context costLevel=${{ steps.params.outputs.cost_level }} \
             --context rootDomain=${{ secrets.ROOT_DOMAIN }} \
             --require-approval never \
-            --outputs-file "${OUTPUTS_FILE}"
+            --outputs-file "${OUTPUTS_FILE}" \
+            --all
           
           # Export outputs for subsequent steps
           if [[ -f "${OUTPUTS_FILE}" ]]; then
@@ -247,11 +255,14 @@ jobs:
           ENVIRONMENT: ${{ steps.params.outputs.environment }}
           COST_LEVEL: ${{ steps.params.outputs.cost_level }}
         run: |
+          # Acknowledge CDK telemetry notice to suppress warnings
+          npx cdk acknowledge 34892 2>/dev/null || true
           npx cdk destroy --app "node bin/frontend.js" \
             --context environment=${{ steps.params.outputs.environment }} \
             --context costLevel=${{ steps.params.outputs.cost_level }} \
             --context rootDomain=${{ secrets.ROOT_DOMAIN }} \
-            --force
+            --force \
+            --all
 
       - name: Output deployment results
         if: steps.params.outputs.action == 'deploy' && github.event_name != 'pull_request' && env.FRONTEND_URL != ''
