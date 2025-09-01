@@ -13,7 +13,7 @@
 #
 # 必要な環境変数:
 # - AWS_REGION: 必須
-# - FRONTEND_DOMAIN_NAME: オプション（指定すると自動SSL/DNS設定）
+# - ROOT_DOMAIN: オプション（指定すると環境ごとのドメインが自動生成され、SSL/DNS設定が行われる）
 
 set -e
 
@@ -119,7 +119,7 @@ done
 
 # Optional environment variables
 OPTIONAL_ENV_VARS=(
-    "FRONTEND_DOMAIN_NAME"
+    "ROOT_DOMAIN"
 )
 
 for var in "${OPTIONAL_ENV_VARS[@]}"; do

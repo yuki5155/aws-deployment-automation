@@ -73,7 +73,7 @@ export class FrontendStack extends cdk.Stack {
       if (autoDetectResources) {
         console.log(`🔍 Auto-detecting resources for domain: ${domainName}`);
 
-        // 証明書の自動検出
+        // 証明書の自動検出（元の動作に戻す）
         console.log(`🔍 Auto-detecting certificate for domain: ${domainName}`);
         
         const certificateLookup = new cr.AwsCustomResource(this, 'CertificateLookup', {
@@ -107,7 +107,25 @@ export class FrontendStack extends cdk.Stack {
           })
         });
 
-        finalCertificateArn = certificateFilterLookup.getResponseField('CertificateSummaryList.0.CertificateArn');
+        // CloudFront用証明書をus-east-1で作成
+        const certificateStack = new cdk.Stack(this, 'CertificateStack', {
+          env: {
+            account: this.account,
+            region: 'us-east-1', // CloudFront用は必ずus-east-1
+          },
+          stackName: `${this.stackName}-Certificate-USEast1`,
+        });
+
+        const usEast1HostedZone = route53.HostedZone.fromLookup(certificateStack, 'USEast1HostedZone', {
+          domainName: rootDomain,
+        });
+
+        const cloudFrontCertificate = new certificatemanager.Certificate(certificateStack, 'CloudFrontCertificate', {
+          domainName: domainName,
+          validation: certificatemanager.CertificateValidation.fromDns(usEast1HostedZone),
+        });
+
+        finalCertificateArn = cloudFrontCertificate.certificateArn;
 
         // ホストゾーンの自動検出
         console.log(`🔍 Auto-detecting hosted zone for root domain: ${rootDomain}`);
@@ -128,16 +146,20 @@ export class FrontendStack extends cdk.Stack {
 
         finalHostedZoneId = hostedZoneLookup.getResponseField('HostedZones.0.Id');
         actualHostedZoneId = finalHostedZoneId;
+        
+        console.log(`🔍 Auto-detection results:`);
+        console.log(`  Certificate ARN: ${finalCertificateArn || 'NOT_FOUND'}`);
+        console.log(`  Hosted Zone ID: ${finalHostedZoneId || 'NOT_FOUND'}`);
       }
 
       // 証明書とホストゾーンが利用可能な場合のみカスタムドメインを設定
       if (finalCertificateArn && finalHostedZoneId) {
-        console.log(`✅ Using auto-detected certificate and hosted zone for domain: ${domainName}`);
+        console.log(`✅ Using certificate and hosted zone for domain: ${domainName}`);
         console.log(`✅ Certificate ARN: ${finalCertificateArn}`);
         console.log(`✅ Hosted Zone ID: ${finalHostedZoneId}`);
 
         // 証明書を参照
-        sslCertificate = certificatemanager.Certificate.fromCertificateArn(
+        const sslCertificate = certificatemanager.Certificate.fromCertificateArn(
           this, 
           'Certificate', 
           finalCertificateArn
@@ -191,7 +213,7 @@ export class FrontendStack extends cdk.Stack {
 
         // ルートドメインかサブドメインかを判定
         const isRootDomain = domainName === rootDomain;
-        const recordName = isRootDomain ? undefined : domainParts.slice(0, -2).join('.');
+        const recordName = isRootDomain ? undefined : domainName.split('.')[0];
 
         console.log(`🔍 Domain analysis:`);
         console.log(`  Full domain: ${domainName}`);
@@ -199,11 +221,18 @@ export class FrontendStack extends cdk.Stack {
         console.log(`  Is root domain: ${isRootDomain}`);
         console.log(`  Record name: ${recordName || '(none - apex record)'}`);
 
+        console.log(`🔍 Creating A record:`);
+        console.log(`  Zone: ${hostedZone.zoneName}`);
+        console.log(`  Record name: ${recordName || '(root)'}`);
+        console.log(`  Target: CloudFront distribution`);
+        
         new route53.ARecord(this, 'FrontendAliasRecord', {
           zone: hostedZone,
           recordName: recordName,
           target: route53.RecordTarget.fromAlias(new targets.CloudFrontTarget(distribution)),
         });
+        
+        console.log(`✅ A record created successfully`);
 
         this.frontendUrl = `https://${domainName}`;
 

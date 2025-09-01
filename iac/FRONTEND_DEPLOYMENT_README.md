@@ -30,10 +30,21 @@ export AWS_REGION="ap-northeast-1"
 
 オプションの環境変数（カスタムドメインを使用する場合）：
 ```bash
-export FRONTEND_DOMAIN_NAME="app.your-domain.com"
+export ROOT_DOMAIN="your-domain.com"
 ```
 
-> **🚀 完全自動化**: ドメイン名を指定するだけで、以下が自動で処理されます！
+### 🌐 環境ごとのドメイン構成
+
+`ROOT_DOMAIN` を設定すると、環境ごとに以下のドメインが自動生成されます：
+
+| 環境 | フロントエンドドメイン | バックエンドドメイン |
+|------|----------------------|-------------------|
+| Dev  | `dev.your-domain.com`  | `devapi.your-domain.com` |
+| Stg  | `stg.your-domain.com`  | `stgapi.your-domain.com` |
+| Prod | `your-domain.com`      | `api.your-domain.com`    |
+
+> **🚀 完全自動化**: ルートドメインを指定するだけで、以下が自動で処理されます！
+> - 環境ごとのサブドメイン自動生成
 > - Route53ホストゾーンの自動検索・取得
 > - SSL証明書の自動検索（us-east-1）
 > - CloudFrontとRoute53の自動設定
@@ -61,7 +72,7 @@ npm install
 npm run build
 
 # インフラストラクチャのデプロイ（ドメイン名のみで完全自動化）
-ENVIRONMENT=dev COST_LEVEL=standard FRONTEND_DOMAIN_NAME=app.yourdomain.com npx cdk deploy --app "node bin/frontend.js"
+ENVIRONMENT=dev COST_LEVEL=standard ROOT_DOMAIN=yourdomain.com npx cdk deploy --app "node bin/frontend.js"
 
 # フロントエンドアプリケーションのビルドとデプロイ
 cd ../frontend
@@ -104,7 +115,7 @@ aws cloudfront create-invalidation --distribution-id YOUR_DISTRIBUTION_ID --path
 
 | Secret名 | 値の例 | 説明 |
 |----------|--------|------|
-| `FRONTEND_DOMAIN_NAME` | `app.yourdomain.com` | カスタムドメイン |
+| `ROOT_DOMAIN` | `yourdomain.com` | ルートドメイン（環境ごとのサブドメインが自動生成される） |
 
 > **🚀 完全自動化**: ドメイン名を指定するだけで、SSL証明書検索・Route53設定まで全て自動で処理されます！
 

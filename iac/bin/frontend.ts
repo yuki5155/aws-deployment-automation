@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import * as cdk from 'aws-cdk-lib';
 import { FrontendStack } from '../lib/frontend-stack';
-import { getProjectName, getEnvironment, getCostLevel, getDomainName, getCdkDefaultAccount, getCdkDefaultRegion, validateCostLevel } from '../lib/config/env';
+import { getProjectName, getEnvironment, getCostLevel, getRootDomain, getFrontendDomain, getCdkDefaultAccount, getCdkDefaultRegion, validateCostLevel } from '../lib/config/env';
 import { STACK_TYPES, createStackName } from '../lib/config/constants';
 
 const app = new cdk.App();
@@ -11,7 +11,8 @@ const projectName = getProjectName();
 // Context から設定を取得
 const environment = getEnvironment(app, 'stg');
 const costLevel = getCostLevel(app);
-const domainName = getDomainName(app, 'FRONTEND_DOMAIN_NAME');
+const rootDomain = getRootDomain(app);
+const domainName = rootDomain ? getFrontendDomain(rootDomain, environment) : undefined;
 
 const stackName = createStackName(projectName, environment, STACK_TYPES.FRONTEND);
 
@@ -21,7 +22,8 @@ validateCostLevel(costLevel);
 console.log(`Project Name: ${projectName}`);
 console.log(`Environment: ${environment}`);
 console.log(`Cost Level: ${costLevel}`);
-console.log(`Domain Name: ${domainName || 'Not specified (CloudFront default domain will be used)'}`);
+console.log(`Root Domain: ${rootDomain || 'Not specified'}`);
+console.log(`Frontend Domain: ${domainName || 'Not specified (CloudFront default domain will be used)'}`);
 
 // 自動検出またはデフォルトドメインの決定
 let autoDetectionMethod: string = 'none';
@@ -42,6 +44,7 @@ const frontendStack = new FrontendStack(app, stackName, {
     account: getCdkDefaultAccount(),
     region: getCdkDefaultRegion(),
   },
+  crossRegionReferences: true, // us-east-1の証明書参照を許可
   projectName,
   environment,
   costLevel: costLevel as 'minimal' | 'standard' | 'high-availability',
