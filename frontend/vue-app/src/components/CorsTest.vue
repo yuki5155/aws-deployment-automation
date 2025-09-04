@@ -90,7 +90,7 @@ const buildBackendUrl = () => {
   const port = import.meta.env.VITE_BACKEND_PORT || '8001'
   
   // Default to local (http) if VITE_IS_LOCAL is not set or is 'true'
-  const isLocal = isLocalEnv === undefined || isLocalEnv === 'true' || isLocalEnv === true
+  const isLocal = isLocalEnv === undefined || isLocalEnv === 'true'
   const protocol = isLocal ? 'http' : 'https'
   
   if (isLocal) {
@@ -104,7 +104,7 @@ const buildBackendUrl = () => {
 // Environment variables info for display
 const envInfo = {
   domain: import.meta.env.VITE_BACKEND_DOMAIN || 'localhost',
-  isLocal: import.meta.env.VITE_IS_LOCAL === undefined || import.meta.env.VITE_IS_LOCAL === 'true' || import.meta.env.VITE_IS_LOCAL === true,
+  isLocal: import.meta.env.VITE_IS_LOCAL === undefined || import.meta.env.VITE_IS_LOCAL === 'true',
   port: import.meta.env.VITE_BACKEND_PORT || '8001'
 }
 
