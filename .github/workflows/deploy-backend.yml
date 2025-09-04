@@ -320,8 +320,7 @@ jobs:
       (github.event.inputs.action == 'destroy' || 
        github.event.inputs.action == 'plan' || 
        github.event.inputs.action == 'diff' ||
-       (github.event.inputs.action == 'deploy' && 
-        (needs.push-to-ecr.result == 'success' || needs.push-to-ecr.result == 'skipped')))
+       (github.event.inputs.action == 'deploy'))
     environment: ${{ github.event.inputs.environment == 'prod' && 'production' || 'staging' }}
     needs: [push-to-ecr]
     
@@ -427,7 +426,12 @@ jobs:
           
           # Prepare context parameters - hasImages logic
           HAS_IMAGES="false"
-          if [ "${{ needs.push-to-ecr.outputs.stack-exists }}" = "true" ] && [ "${{ needs.push-to-ecr.outputs.image-uri }}" != "" ]; then
+          
+          # Force recreate = always deploy full infrastructure
+          if [ "${{ github.event.inputs.force_recreate }}" = "true" ]; then
+            echo "🔄 Force recreate enabled - deploying full infrastructure"
+            HAS_IMAGES="true"
+          elif [ "${{ needs.push-to-ecr.outputs.stack-exists }}" = "true" ] && [ "${{ needs.push-to-ecr.outputs.image-uri }}" != "" ]; then
             echo "📦 Stack exists and image was pushed"
             HAS_IMAGES="true"
           elif [ "${{ needs.push-to-ecr.outputs.stack-exists }}" = "true" ] && [ "${{ needs.push-to-ecr.outputs.repository-exists }}" = "true" ]; then
