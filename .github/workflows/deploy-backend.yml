@@ -26,7 +26,7 @@ on:
           - deploy
           - destroy
       update_only:
-        description: 'Update ECS service only (skip full infrastructure deployment)'
+        description: 'Update mode: Build & push image + update ECS service (skip infrastructure deployment)'
         required: false
         type: boolean
         default: false
