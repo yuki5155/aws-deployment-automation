@@ -92,10 +92,10 @@ jobs:
       
       - name: Test application
         run: |
+          export PYTHONPATH=${{ github.workspace }}/backend:$PYTHONPATH
           cd backend
           echo "=== Starting FastAPI app in background ==="
-          cd app
-          uvicorn main:app --host 0.0.0.0 --port 8000 &
+          uvicorn app.main:app --host 0.0.0.0 --port 8000 &
           APP_PID=$!
           
           echo "=== Waiting for app to start ==="
