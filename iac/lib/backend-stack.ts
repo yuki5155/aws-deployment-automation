@@ -337,22 +337,29 @@ export class BackendStack extends cdk.Stack {
     // Context から明示的にイメージの存在を確認
     const hasImages = this.node.tryGetContext('hasImages');
     const repositoryExists = this.node.tryGetContext('repositoryExists');
+    const forceRecreate = this.node.tryGetContext('forceRecreateRepository');
     
-    console.log(`🔍 Image existence check: hasImages=${hasImages}, repositoryExists=${repositoryExists}`);
+    console.log(`🔍 Image existence check: hasImages=${hasImages}, repositoryExists=${repositoryExists}, forceRecreate=${forceRecreate}`);
     
-    if (hasImages === 'false') {
+    // Force recreate = 常にフルデプロイ
+    if (forceRecreate === 'true' || forceRecreate === true) {
+      console.log(`🔄 Force recreate enabled - deploying full infrastructure regardless of image status`);
+      return true;
+    }
+    
+    if (hasImages === 'false' || hasImages === false) {
       console.log(`❌ No images found in repository ${repositoryName}`);
       console.log(`🏗️ Switching to ECR-only mode`);
       return false;
     }
     
-    if (hasImages === 'true') {
+    if (hasImages === 'true' || hasImages === true) {
       console.log(`✅ Images explicitly confirmed to exist in ${repositoryName}`);
       return true;
     }
     
     // hasImagesが未設定の場合、repositoryExistsから推測
-    if (repositoryExists === 'true') {
+    if (repositoryExists === 'true' || repositoryExists === true) {
       console.log(`🤔 Image existence not explicitly confirmed, but repository exists`);
       console.log(`✅ Assuming images are available (repository exists)`);
       console.log(`ℹ️ Use --context hasImages=false to force ECR-only mode`);
