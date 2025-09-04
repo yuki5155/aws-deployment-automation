@@ -9,6 +9,7 @@ import * as iam from 'aws-cdk-lib/aws-iam';
 import * as cr from 'aws-cdk-lib/custom-resources';
 import { Construct } from 'constructs';
 import { createCloudFrontComment, createS3BucketNameFromStack } from './config/constants';
+import { generateFrontendEnvironmentVariables, generateEnvironmentDescription } from './utils/frontend-env-utils';
 
 export interface FrontendStackProps extends cdk.StackProps {
   environment: string;
@@ -16,6 +17,7 @@ export interface FrontendStackProps extends cdk.StackProps {
   domainName?: string;
   autoDetectResources?: boolean;
   projectName: string;
+  backendDomain?: string;
 }
 
 export class FrontendStack extends cdk.Stack {
@@ -28,7 +30,7 @@ export class FrontendStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props: FrontendStackProps) {
     super(scope, id, props);
 
-    const { environment, costLevel, domainName, autoDetectResources, projectName } = props;
+    const { environment, costLevel, domainName, autoDetectResources, projectName, backendDomain } = props;
 
     // Create bucket name with global uniqueness (includes account and region)
     // アカウントIDとリージョンだけで十分にユニークになるため、乱数は不要
@@ -371,6 +373,29 @@ export class FrontendStack extends cdk.Stack {
       description: 'Frontend application URL (HTTPS enforced)',
     });
 
+    // Frontend environment variables for build process
+    const frontendEnvVars = generateFrontendEnvironmentVariables(environment, domainName, backendDomain);
+    
+    new cdk.CfnOutput(this, 'ViteBackendDomain', {
+      value: frontendEnvVars.VITE_BACKEND_DOMAIN,
+      description: 'Backend domain for VITE_BACKEND_DOMAIN',
+    });
+
+    new cdk.CfnOutput(this, 'ViteIsLocal', {
+      value: frontendEnvVars.VITE_IS_LOCAL,
+      description: 'Local flag for VITE_IS_LOCAL',
+    });
+
+    new cdk.CfnOutput(this, 'ViteBackendPort', {
+      value: frontendEnvVars.VITE_BACKEND_PORT,
+      description: 'Backend port for VITE_BACKEND_PORT (dev only)',
+    });
+
+    new cdk.CfnOutput(this, 'EnvironmentSummary', {
+      value: generateEnvironmentDescription(environment, domainName, backendDomain),
+      description: 'Environment configuration summary',
+    });
+
     // Tags
     cdk.Tags.of(this).add('Environment', environment);
     cdk.Tags.of(this).add('CostLevel', costLevel);
@@ -382,4 +407,5 @@ export class FrontendStack extends cdk.Stack {
         : 'CLOUDFRONT-ONLY'
     );
   }
+
 } 

@@ -41,59 +41,7 @@ export function getCostLevel(app?: any): string {
 }
 
 /**
- * ルートドメインを環境変数から取得（contextとフォールバック対応）
- * @param app CDKアプリケーションインスタンス
- * @param envVarName 環境変数名
- * @returns ルートドメイン名（未設定の場合はundefined）
- */
-export function getRootDomain(app?: any, envVarName: string = 'ROOT_DOMAIN'): string | undefined {
-  if (app) {
-    return app.node.tryGetContext('rootDomain') || process.env[envVarName];
-  }
-  return process.env[envVarName];
-}
-
-/**
- * 環境に応じたバックエンドドメインを構築
- * @param rootDomain ルートドメイン
- * @param environment 環境（dev, stg, prod）
- * @returns バックエンドドメイン
- */
-export function getBackendDomain(rootDomain: string, environment: string): string {
-  switch (environment) {
-    case 'dev':
-      return `devapi.${rootDomain}`;
-    case 'stg':
-      return `stgapi.${rootDomain}`;
-    case 'prod':
-      return `api.${rootDomain}`;
-    default:
-      throw new Error(`Unsupported environment: ${environment}. Supported environments are: dev, stg, prod`);
-  }
-}
-
-/**
- * 環境に応じたフロントエンドドメインを構築
- * @param rootDomain ルートドメイン
- * @param environment 環境（dev, stg, prod）
- * @returns フロントエンドドメイン
- */
-export function getFrontendDomain(rootDomain: string, environment: string): string {
-  switch (environment) {
-    case 'dev':
-      return `dev.${rootDomain}`;
-    case 'stg':
-      return `stg.${rootDomain}`;
-    case 'prod':
-      return rootDomain;
-    default:
-      throw new Error(`Unsupported environment: ${environment}. Supported environments are: dev, stg, prod`);
-  }
-}
-
-/**
  * ドメイン名を環境変数から取得（contextとフォールバック対応）
- * @deprecated 新しい実装では getRootDomain, getBackendDomain, getFrontendDomain を使用してください
  * @param app CDKアプリケーションインスタンス
  * @param envVarName 環境変数名
  * @returns ドメイン名（未設定の場合はundefined）

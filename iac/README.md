@@ -39,9 +39,12 @@ GitHub ActionsでのCI/CDデプロイを使用する場合、以下のSecretsを
 |----------|------|-----|------|
 | `ROOT_DOMAIN` | ルートドメイン名 | `yourdomain.com` | カスタムドメインでのデプロイ（環境ごとのサブドメインが自動生成される） |
 
-### 📡 環境ごとのドメイン構成
+> **重要**: `BACKEND_DOMAIN_NAME`や`FRONTEND_DOMAIN_NAME`は設定**しません**。
+> `ROOT_DOMAIN`から自動的に生成されます。
 
-`ROOT_DOMAIN` を設定すると、以下の形式でドメインが自動生成されます：
+### 📡 環境ごとのドメイン自動生成
+
+`ROOT_DOMAIN` を設定すると、以下の形式でドメインが**自動生成**されます：
 
 #### Dev環境
 - バックエンド: `devapi.{ROOT_DOMAIN}` (例: `devapi.yourdomain.com`)
@@ -54,6 +57,34 @@ GitHub ActionsでのCI/CDデプロイを使用する場合、以下のSecretsを
 #### Prod環境
 - バックエンド: `api.{ROOT_DOMAIN}` (例: `api.yourdomain.com`)
 - フロントエンド: `{ROOT_DOMAIN}` (例: `yourdomain.com`)
+
+### 🚫 設定不要なSecrets
+
+以下のSecretsは**設定しないでください**（`ROOT_DOMAIN`から自動生成されます）：
+- `BACKEND_DOMAIN_NAME` ❌
+- `FRONTEND_DOMAIN_NAME` ❌
+- `DOMAIN_NAME` ❌
+
+### 🔄 CORS設定の自動化
+
+`ROOT_DOMAIN`を設定すると、以下が自動的に設定されます：
+
+#### バックエンド（ECS）の環境変数
+```bash
+# 自動生成される環境変数
+CORS_IS_LOCAL=false                    # クラウド環境では常にfalse
+CORS_DOMAINS=dev.yourdomain.com,stg.yourdomain.com,yourdomain.com  # 環境に応じて自動生成
+CORS_ALLOW_CREDENTIALS=true
+CORS_MAX_AGE=600
+```
+
+#### フロントエンド（ビルド時）の環境変数
+```bash
+# CDKのOutputとして提供される
+VITE_BACKEND_DOMAIN=api.yourdomain.com  # 環境に応じて自動生成
+VITE_IS_LOCAL=false                     # クラウド環境では常にfalse
+VITE_BACKEND_PORT=                      # クラウド環境では空文字
+```
 
 ### 🛠️ GitHub Secrets設定手順
 
@@ -98,9 +129,13 @@ npx cdk deploy prod-NetworkStack --app "node bin/network.js" --context environme
 # 開発環境
 npx cdk deploy dev-BackendStack --app "node bin/backend.js" --context environment=dev --context rootDomain=yourdomain.com
 
-# 本番環境
+# 本番環境  
 npx cdk deploy prod-BackendStack --app "node bin/backend.js" --context environment=prod --context rootDomain=yourdomain.com
 ```
+
+> **注意**: `rootDomain`を指定すると、環境に応じて以下のように自動生成されます：
+> - Dev: `devapi.yourdomain.com`
+> - Prod: `api.yourdomain.com`
 
 ### 3. フロントエンドスタックのデプロイ
 
@@ -124,6 +159,10 @@ npx cdk deploy dev-FrontendStack --app "node bin/frontend.js" --context environm
 # 本番環境
 npx cdk deploy prod-FrontendStack --app "node bin/frontend.js" --context environment=prod --context rootDomain=yourdomain.com
 ```
+
+> **注意**: `rootDomain`を指定すると、環境に応じて以下のように自動生成されます：
+> - Dev: `dev.yourdomain.com`
+> - Prod: `yourdomain.com`
 
 > **🚀 完全自動化**: フロントエンドデプロイでは、ドメイン名を指定するだけでSSL証明書作成・Route53設定まで全て自動で処理されます！
 
@@ -156,13 +195,11 @@ npx cdk deploy prod-FrontendStack --app "node bin/frontend.js" --context environ
 - `COST_LEVEL`: minimal, standard, high-availability
 - `AWS_REGION`: ap-northeast-1
 
-### カスタムドメイン設定
-- `ROOT_DOMAIN`: ルートドメイン名（例: `yourdomain.com`）
+### バックエンド
+- `ROOT_DOMAIN`: ルートドメイン名（オプション） - 環境ごとのバックエンドドメインが自動生成されます
 
-環境変数 `ROOT_DOMAIN` を設定すると、各環境で以下のドメインが自動生成されます：
-- Dev: バックエンド `devapi.yourdomain.com`, フロントエンド `dev.yourdomain.com`
-- Stg: バックエンド `stgapi.yourdomain.com`, フロントエンド `stg.yourdomain.com`  
-- Prod: バックエンド `api.yourdomain.com`, フロントエンド `yourdomain.com`
+### フロントエンド
+- `ROOT_DOMAIN`: ルートドメイン名（オプション） - 環境ごとのフロントエンドドメインが自動生成されます
 
 ## トラブルシューティング
 

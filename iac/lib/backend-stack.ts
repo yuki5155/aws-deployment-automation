@@ -10,6 +10,8 @@ import * as route53 from 'aws-cdk-lib/aws-route53';
 import * as route53targets from 'aws-cdk-lib/aws-route53-targets';
 import { Construct } from 'constructs';
 import { STACK_TYPES, createEcrRepositoryName, createEcsClusterName, createEcsServiceName, createEcsTaskDefinitionName, createLogGroupName, createVpcLookupTags } from './config/constants';
+import { getCorsEnvironmentConfig } from './utils/cors-utils';
+import { extractRootDomain } from './utils/domain-utils';
 
 export interface BackendStackProps extends cdk.StackProps {
   environment?: string;
@@ -133,6 +135,8 @@ export class BackendStack extends cdk.Stack {
       environment: {
         ENV: environment,
         PORT: containerPort.toString(),
+        // CORS設定（ドメインベース）
+        ...this.buildCorsEnvironmentConfig(environment, props.domainName),
       },
       healthCheck: {
         command: ['CMD-SHELL', `curl -f http://localhost:${containerPort}/health || exit 1`],
@@ -366,6 +370,11 @@ export class BackendStack extends cdk.Stack {
     return ec2.Vpc.fromLookup(this, 'ImportedVpc', {
       tags: createVpcLookupTags(this.projectName, environment),
     });
+  }
+
+  private buildCorsEnvironmentConfig(environment: string, domainName?: string) {
+    const rootDomain = domainName ? extractRootDomain(domainName) : undefined;
+    return getCorsEnvironmentConfig(environment, rootDomain);
   }
 
   private setupSSLAndDomain(domainName: string): void {
