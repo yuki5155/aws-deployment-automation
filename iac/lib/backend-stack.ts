@@ -56,7 +56,8 @@ export class BackendStack extends cdk.Stack {
     this.ecrRepository = repository;
 
     // イメージの存在確認（リポジトリが新規作成の場合はイメージなし）
-    const hasImages = isNewRepository ? false : this.checkRepositoryImages(ecrRepositoryName);
+    // Force recreate または images があることが明示的に指定されている場合は、新リポジトリでもフルデプロイ
+    const hasImages = this.checkRepositoryImages(ecrRepositoryName);
 
     // イメージがない場合の処理
     if (!hasImages) {
