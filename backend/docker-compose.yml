@@ -46,6 +46,10 @@ services:
       - S3_SECRET_KEY=minioadmin
       - S3_BUCKET_NAME=test-bucket
       - ENV=dev
+      # Python設定
+      - PYTHONPATH=/app
+      - PYTHONDONTWRITEBYTECODE=1
+      - PYTHONUNBUFFERED=1
       # CORS設定（ドメインベース）
       - CORS_DOMAINS=localhost,127.0.0.1,host.docker.internal
       - CORS_IS_LOCAL=true
