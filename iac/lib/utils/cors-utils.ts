@@ -47,11 +47,15 @@ export function getCorsEnvironmentConfig(environment: string, rootDomain?: strin
   // クラウド環境では常にlocal=falseになる（httpsを使用）
   const isLocal = false;
   
+  // Cookie domain: ドット付きルートドメイン（サブドメイン間で共有するため）
+  const cookieDomain = rootDomain ? `.${rootDomain}` : undefined;
+  
   return {
     CORS_IS_LOCAL: 'false', // クラウド環境では常にfalse（httpsを使用）
     CORS_DOMAINS: buildCorsDomainsForEnvironment(environment, rootDomain),
     CORS_PORTS: undefined, // クラウド環境ではポート指定不要（443/80がデフォルト）
     CORS_ALLOW_CREDENTIALS: 'true',
     CORS_MAX_AGE: '600',
+    COOKIE_DOMAIN: cookieDomain, // サブドメイン間でCookieを共有
   };
 }

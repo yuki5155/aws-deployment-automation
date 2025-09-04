@@ -56,6 +56,7 @@ services:
       - CORS_PORTS=3000,3001,5173
       - CORS_ALLOW_CREDENTIALS=true
       - CORS_MAX_AGE=600
+      - COOKIE_DOMAIN=localhost
       # フロントエンド環境変数（開発用）
       - VITE_BACKEND_DOMAIN=localhost
       - VITE_IS_LOCAL=true
