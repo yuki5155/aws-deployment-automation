@@ -25,6 +25,11 @@ on:
           - diff
           - deploy
           - destroy
+      update_only:
+        description: 'Update ECS service only (skip full infrastructure deployment)'
+        required: false
+        type: boolean
+        default: false
       image_tag:
         description: 'Image tag to deploy'
         required: false
@@ -311,6 +316,7 @@ jobs:
     if: |
       always() &&
       github.event_name == 'workflow_dispatch' && 
+      github.event.inputs.update_only != 'true' &&
       (github.event.inputs.action == 'destroy' || 
        github.event.inputs.action == 'plan' || 
        github.event.inputs.action == 'diff' ||
@@ -657,8 +663,10 @@ jobs:
     name: Update Backend Service
     runs-on: ubuntu-latest
     needs: [push-to-ecr]
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.push-to-ecr.outputs.stack-exists == 'true'
-    environment: production
+    if: |
+      (github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.push-to-ecr.outputs.stack-exists == 'true') ||
+      (github.event_name == 'workflow_dispatch' && github.event.inputs.update_only == 'true' && github.event.inputs.action == 'deploy' && needs.push-to-ecr.outputs.stack-exists == 'true')
+    environment: ${{ (github.event.inputs.environment == 'prod' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) && 'production' || 'staging' }}
     
     permissions:
       id-token: write
@@ -674,7 +682,12 @@ jobs:
       
       - name: Update ECS service
         run: |
-          ENVIRONMENT="${{ needs.push-to-ecr.outputs.environment }}"
+          # 環境名を取得（手動実行時は入力値、自動時はpush-to-ecrの出力）
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            ENVIRONMENT="${{ github.event.inputs.environment }}"
+          else
+            ENVIRONMENT="${{ needs.push-to-ecr.outputs.environment }}"
+          fi
           CLUSTER_NAME="${PROJECT_NAME}-${ENVIRONMENT}-BackendCluster"
           SERVICE_NAME="${PROJECT_NAME}-${ENVIRONMENT}-BackendService"
           TASK_FAMILY="${PROJECT_NAME}-${ENVIRONMENT}-BackendTaskDefinition"
@@ -715,9 +728,15 @@ jobs:
       - name: Notify deployment success
         run: |
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            echo "🎉 Backend deployment completed successfully!"
-            echo "Environment: ${{ github.event.inputs.environment }}"
-            echo "Action: ${{ github.event.inputs.action }}"
+            if [ "${{ github.event.inputs.update_only }}" = "true" ]; then
+              echo "🔄 Backend service updated successfully!"
+              echo "Environment: ${{ github.event.inputs.environment }}"
+              echo "Update only: true"
+            else
+              echo "🎉 Backend deployment completed successfully!"
+              echo "Environment: ${{ github.event.inputs.environment }}"
+              echo "Action: ${{ github.event.inputs.action }}"
+            fi
           else
             echo "🚀 Application deployed successfully!"
             echo "Environment: ${{ needs.push-to-ecr.outputs.environment }}"
