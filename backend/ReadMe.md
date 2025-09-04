@@ -1,3 +1,7 @@
+```
+cd /workspaces/backend && python -m uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
+```
+
 # Backend API 環境変数設定
 
 本アプリケーションで設定可能な全ての環境変数の一覧です。
@@ -34,21 +38,11 @@
 
 ## CORS設定
 
-### ドメインベース設定（推奨）
-
 | 環境変数名 | 説明 | デフォルト値 | 例 |
 |------------|------|-------------|-----|
-| `CORS_DOMAINS` | 許可するドメインのリスト（カンマ区切り） | - | `localhost,yourdomain.com` |
-| `CORS_IS_LOCAL` | ローカル環境フラグ（true=http, false=https） | `true` | `true` または `false` |
-| `CORS_PORTS` | 許可するポートのリスト（ローカル時のみ、カンマ区切り） | `3000,3001,5173` | `3000,5173,8080` |
+| `CORS_ORIGINS` | 許可するオリジンのリスト（カンマ区切り） | `http://localhost:3000`等のデフォルト値 | `http://localhost:3000,https://yourdomain.com` |
 | `CORS_ALLOW_CREDENTIALS` | Credentialsを許可するかどうか | `true` | `true` または `false` |
 | `CORS_MAX_AGE` | プリフライトリクエストのキャッシュ時間（秒） | `600` | `600` |
-
-### 従来の設定（後方互換性）
-
-| 環境変数名 | 説明 | デフォルト値 | 例 |
-|------------|------|-------------|-----|
-| `CORS_ORIGINS` | 許可するオリジンのリスト（カンマ区切り） | - | `http://localhost:3000,https://yourdomain.com` |
 
 ## アプリケーション設定
 
@@ -108,10 +102,8 @@ S3_ACCESS_KEY=minioadmin
 S3_SECRET_KEY=minioadmin
 S3_BUCKET_NAME=test-bucket
 
-# CORS設定（ドメインベース）
-CORS_DOMAINS=localhost,127.0.0.1
-CORS_IS_LOCAL=true
-CORS_PORTS=3000,3001,5173
+# CORS設定
+CORS_ORIGINS=http://localhost:3000,http://localhost:3001
 CORS_ALLOW_CREDENTIALS=true
 CORS_MAX_AGE=600
 ```
@@ -131,22 +123,15 @@ COGNITO_CLIENT_ID=your-client-id
 IS_LOCAL=false
 ENV=prod
 
-# CORS設定（ドメインベース）
-CORS_DOMAINS=yourdomain.com,www.yourdomain.com
-CORS_IS_LOCAL=false
+# CORS設定
+CORS_ORIGINS=https://yourdomain.com,https://www.yourdomain.com
 CORS_ALLOW_CREDENTIALS=true
 CORS_MAX_AGE=3600
 ```
 
 ## 注意事項
 
-1. **CORS設定**: 
-   - `CORS_ALLOW_CREDENTIALS=true`の場合、具体的なドメインを指定する必要があります（ワイルドカード`*`は使用不可）
-   - ドメインベース設定（`CORS_DOMAINS`）と従来設定（`CORS_ORIGINS`）の両方が設定されている場合、`CORS_ORIGINS`が優先されます
-   - ローカル環境（`CORS_IS_LOCAL=true`）では自動的に`http://`が使用され、本番環境（`false`）では`https://`が使用されます
-
+1. **CORS_ORIGINS**: `CORS_ALLOW_CREDENTIALS=true`の場合、具体的なドメインを指定する必要があります（ワイルドカード`*`は使用不可）
 2. **AWS認証情報**: 本番環境では実際のAWS認証情報を設定してください
-
 3. **環境固有設定**: `IS_LOCAL`と`ENV`を適切に設定して、環境に応じた動作を制御してください
-
 4. **セキュリティ**: 本番環境では認証情報やシークレット情報を適切に保護してください
