@@ -161,6 +161,11 @@ jobs:
             echo "BUCKET_NAME=$(jq -r '.[] | .BucketName // empty' "${OUTPUTS_FILE}" | head -1)" >> $GITHUB_ENV
             echo "DISTRIBUTION_ID=$(jq -r '.[] | .DistributionId // empty' "${OUTPUTS_FILE}" | head -1)" >> $GITHUB_ENV
             echo "FRONTEND_URL=$(jq -r '.[] | .FrontendUrl // empty' "${OUTPUTS_FILE}" | head -1)" >> $GITHUB_ENV
+            
+            # Export frontend environment variables for build process
+            echo "VITE_BACKEND_DOMAIN=$(jq -r '.[] | .ViteBackendDomain // empty' "${OUTPUTS_FILE}" | head -1)" >> $GITHUB_ENV
+            echo "VITE_IS_LOCAL=$(jq -r '.[] | .ViteIsLocal // empty' "${OUTPUTS_FILE}" | head -1)" >> $GITHUB_ENV
+            echo "VITE_BACKEND_PORT=$(jq -r '.[] | .ViteBackendPort // empty' "${OUTPUTS_FILE}" | head -1)" >> $GITHUB_ENV
           fi
 
       - name: Check frontend directory structure
@@ -209,7 +214,26 @@ jobs:
       - name: Build frontend application
         if: steps.params.outputs.action == 'deploy' && github.event_name != 'pull_request' && steps.frontend_check.outputs.frontend_dir != ''
         working-directory: ${{ steps.frontend_check.outputs.frontend_dir }}
+        env:
+          VITE_BACKEND_DOMAIN: ${{ env.VITE_BACKEND_DOMAIN }}
+          VITE_IS_LOCAL: ${{ env.VITE_IS_LOCAL }}
+          VITE_BACKEND_PORT: ${{ env.VITE_BACKEND_PORT }}
         run: |
+          # Display environment variables for debugging
+          echo "🔍 Frontend environment variables:"
+          echo "VITE_BACKEND_DOMAIN: ${VITE_BACKEND_DOMAIN}"
+          echo "VITE_IS_LOCAL: ${VITE_IS_LOCAL}"
+          echo "VITE_BACKEND_PORT: ${VITE_BACKEND_PORT}"
+          echo "Environment: ${{ steps.params.outputs.environment }}"
+          echo "Root domain: ${{ secrets.ROOT_DOMAIN }}"
+          
+          # Validate environment variables
+          if [[ -z "${VITE_BACKEND_DOMAIN}" || "${VITE_BACKEND_DOMAIN}" == "empty" ]]; then
+            echo "❌ VITE_BACKEND_DOMAIN is empty or undefined!"
+            echo "This will cause frontend to use localhost instead of cloud backend."
+            exit 1
+          fi
+          
           # Try the main build command first
           echo "🏗️ Building frontend application..."
           if ! npm run build; then

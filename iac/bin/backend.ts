@@ -2,7 +2,8 @@
 import * as cdk from 'aws-cdk-lib';
 import * as path from 'path';
 import { BackendStack } from '../lib/backend-stack';
-import { getProjectName, getEnvironment, getCostLevel, getRootDomain, getBackendDomain, getContainerPort, getImageTag, getCpu, getMemory, getDesiredCount, getCdkDefaultAccount, getCdkDefaultRegion, validateCostLevel } from '../lib/config/env';
+import { getProjectName, getEnvironment, getCostLevel, getContainerPort, getImageTag, getCpu, getMemory, getDesiredCount, getCdkDefaultAccount, getCdkDefaultRegion, validateCostLevel } from '../lib/config/env';
+import { getBackendDomain } from '../lib/utils/domain-utils';
 import { STACK_TYPES, createStackName, createDefaultTags } from '../lib/config/constants';
 
 const app = new cdk.App();
@@ -11,7 +12,7 @@ const projectName = getProjectName();
 // Context から設定を取得
 const environment = getEnvironment(app, 'dev');
 const costLevel = getCostLevel(app);
-const rootDomain = getRootDomain(app);
+const rootDomain = app.node.tryGetContext('rootDomain') || process.env.ROOT_DOMAIN;
 const domainName = rootDomain ? getBackendDomain(rootDomain, environment) : undefined;
 const containerPort = getContainerPort(app);
 const imageTag = getImageTag();
@@ -29,8 +30,7 @@ console.log(`Project Name: ${projectName}`);
 console.log(`Environment: ${environment}`);
 console.log(`Cost Level: ${costLevel}`);
 console.log(`Stack Name: ${stackName}`);
-console.log(`Root Domain: ${rootDomain || 'Not specified'}`);
-console.log(`Backend Domain: ${domainName || 'Not specified (no SSL configuration)'}`);
+console.log(`Domain Name: ${domainName}`);
 console.log(`Image Tag: ${imageTag}`);
 console.log(`Container Port: ${containerPort}`);
 console.log(`CPU: ${cpu}`);

@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 import * as cdk from 'aws-cdk-lib';
 import { FrontendStack } from '../lib/frontend-stack';
-import { getProjectName, getEnvironment, getCostLevel, getRootDomain, getFrontendDomain, getCdkDefaultAccount, getCdkDefaultRegion, validateCostLevel } from '../lib/config/env';
+import { getProjectName, getEnvironment, getCostLevel, getCdkDefaultAccount, getCdkDefaultRegion, validateCostLevel } from '../lib/config/env';
+import { getFrontendDomain } from '../lib/utils/domain-utils';
 import { STACK_TYPES, createStackName } from '../lib/config/constants';
 
 const app = new cdk.App();
@@ -11,7 +12,7 @@ const projectName = getProjectName();
 // Context から設定を取得
 const environment = getEnvironment(app, 'stg');
 const costLevel = getCostLevel(app);
-const rootDomain = getRootDomain(app);
+const rootDomain = app.node.tryGetContext('rootDomain') || process.env.ROOT_DOMAIN;
 const domainName = rootDomain ? getFrontendDomain(rootDomain, environment) : undefined;
 
 const stackName = createStackName(projectName, environment, STACK_TYPES.FRONTEND);

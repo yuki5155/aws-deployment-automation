@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import HelloWorld from './components/HelloWorld.vue'
 import TheWelcome from './components/TheWelcome.vue'
+import CorsTest from './components/CorsTest.vue'
 </script>
 
 <template>
@@ -13,6 +14,8 @@ import TheWelcome from './components/TheWelcome.vue'
   </header>
 
   <main>
+    <CorsTest />
+    <hr style="margin: 40px 0; border: 1px solid #eee;" />
     <TheWelcome />
   </main>
 </template>

@@ -10,6 +10,8 @@ import * as route53 from 'aws-cdk-lib/aws-route53';
 import * as route53targets from 'aws-cdk-lib/aws-route53-targets';
 import { Construct } from 'constructs';
 import { STACK_TYPES, createEcrRepositoryName, createEcsClusterName, createEcsServiceName, createEcsTaskDefinitionName, createLogGroupName, createVpcLookupTags } from './config/constants';
+import { getCorsEnvironmentConfig } from './utils/cors-utils';
+import { extractRootDomain } from './utils/domain-utils';
 
 export interface BackendStackProps extends cdk.StackProps {
   environment?: string;
@@ -54,7 +56,8 @@ export class BackendStack extends cdk.Stack {
     this.ecrRepository = repository;
 
     // イメージの存在確認（リポジトリが新規作成の場合はイメージなし）
-    const hasImages = isNewRepository ? false : this.checkRepositoryImages(ecrRepositoryName);
+    // Force recreate または images があることが明示的に指定されている場合は、新リポジトリでもフルデプロイ
+    const hasImages = this.checkRepositoryImages(ecrRepositoryName);
 
     // イメージがない場合の処理
     if (!hasImages) {
@@ -133,6 +136,8 @@ export class BackendStack extends cdk.Stack {
       environment: {
         ENV: environment,
         PORT: containerPort.toString(),
+        // CORS設定（ドメインベース）
+        ...this.buildCorsEnvironmentConfig(environment, props.domainName),
       },
       healthCheck: {
         command: ['CMD-SHELL', `curl -f http://localhost:${containerPort}/health || exit 1`],
@@ -333,22 +338,29 @@ export class BackendStack extends cdk.Stack {
     // Context から明示的にイメージの存在を確認
     const hasImages = this.node.tryGetContext('hasImages');
     const repositoryExists = this.node.tryGetContext('repositoryExists');
+    const forceRecreate = this.node.tryGetContext('forceRecreateRepository');
     
-    console.log(`🔍 Image existence check: hasImages=${hasImages}, repositoryExists=${repositoryExists}`);
+    console.log(`🔍 Image existence check: hasImages=${hasImages}, repositoryExists=${repositoryExists}, forceRecreate=${forceRecreate}`);
     
-    if (hasImages === 'false') {
+    // Force recreate = 常にフルデプロイ
+    if (forceRecreate === 'true' || forceRecreate === true) {
+      console.log(`🔄 Force recreate enabled - deploying full infrastructure regardless of image status`);
+      return true;
+    }
+    
+    if (hasImages === 'false' || hasImages === false) {
       console.log(`❌ No images found in repository ${repositoryName}`);
       console.log(`🏗️ Switching to ECR-only mode`);
       return false;
     }
     
-    if (hasImages === 'true') {
+    if (hasImages === 'true' || hasImages === true) {
       console.log(`✅ Images explicitly confirmed to exist in ${repositoryName}`);
       return true;
     }
     
     // hasImagesが未設定の場合、repositoryExistsから推測
-    if (repositoryExists === 'true') {
+    if (repositoryExists === 'true' || repositoryExists === true) {
       console.log(`🤔 Image existence not explicitly confirmed, but repository exists`);
       console.log(`✅ Assuming images are available (repository exists)`);
       console.log(`ℹ️ Use --context hasImages=false to force ECR-only mode`);
@@ -366,6 +378,11 @@ export class BackendStack extends cdk.Stack {
     return ec2.Vpc.fromLookup(this, 'ImportedVpc', {
       tags: createVpcLookupTags(this.projectName, environment),
     });
+  }
+
+  private buildCorsEnvironmentConfig(environment: string, domainName?: string) {
+    const rootDomain = domainName ? extractRootDomain(domainName) : undefined;
+    return getCorsEnvironmentConfig(environment, rootDomain);
   }
 
   private setupSSLAndDomain(domainName: string): void {

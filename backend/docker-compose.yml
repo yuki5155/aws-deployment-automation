@@ -46,6 +46,21 @@ services:
       - S3_SECRET_KEY=minioadmin
       - S3_BUCKET_NAME=test-bucket
       - ENV=dev
+      # Python設定
+      - PYTHONPATH=/app
+      - PYTHONDONTWRITEBYTECODE=1
+      - PYTHONUNBUFFERED=1
+      # CORS設定（ドメインベース）
+      - CORS_DOMAINS=localhost,127.0.0.1,host.docker.internal
+      - CORS_IS_LOCAL=true
+      - CORS_PORTS=3000,3001,5173
+      - CORS_ALLOW_CREDENTIALS=true
+      - CORS_MAX_AGE=600
+      - COOKIE_DOMAIN=localhost
+      # フロントエンド環境変数（開発用）
+      - VITE_BACKEND_DOMAIN=localhost
+      - VITE_IS_LOCAL=true
+      - VITE_BACKEND_PORT=8001
     depends_on:
       - dynamodb-init
       - minio
