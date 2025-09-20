@@ -210,13 +210,49 @@ jobs:
               echo "Final attempt to delete stack..."
               aws cloudformation delete-stack --stack-name "$STACK_NAME" 2>/dev/null || echo "Final deletion attempt failed"
               
-              # 最終手段：スタックを強制的に無効化
-              sleep 60
+              # 最終手段：スタックテンプレートを空にして強制削除
+              sleep 30
               FINAL_STATUS=$(aws cloudformation describe-stacks --stack-name "$STACK_NAME" --query 'Stacks[0].StackStatus' --output text 2>/dev/null || echo "STACK_NOT_FOUND")
-              if [ "$FINAL_STATUS" != "STACK_NOT_FOUND" ]; then
-                echo "⚠️ Stack still exists after all cleanup attempts."
-                echo "Final status: $FINAL_STATUS"
-                echo "Proceeding anyway - deploy may create resources with different names."
+              if [ "$FINAL_STATUS" != "STACK_NOT_FOUND" ] && [ "$FINAL_STATUS" = "DELETE_FAILED" ]; then
+                echo "⚠️ Using nuclear option: Creating empty template to force stack deletion"
+                
+                # 空のCloudFormationテンプレートを作成
+                cat > /tmp/empty-template.json << 'EOF'
+{
+  "AWSTemplateFormatVersion": "2010-09-09",
+  "Description": "Empty template for stack cleanup",
+  "Resources": {
+    "DummyResource": {
+      "Type": "AWS::CloudFormation::WaitConditionHandle"
+    }
+  }
+}
+EOF
+                
+                # 空のテンプレートでスタックを更新（リソースを削除）
+                echo "Updating stack with empty template..."
+                aws cloudformation update-stack \
+                  --stack-name "$STACK_NAME" \
+                  --template-body file:///tmp/empty-template.json \
+                  --capabilities CAPABILITY_IAM 2>/dev/null || echo "Stack update failed"
+                
+                # 更新完了を待機
+                echo "Waiting for stack update to complete..."
+                aws cloudformation wait stack-update-complete --stack-name "$STACK_NAME" 2>/dev/null || echo "Wait failed or timeout"
+                
+                # 最終削除試行
+                echo "Final deletion attempt after cleanup..."
+                aws cloudformation delete-stack --stack-name "$STACK_NAME" 2>/dev/null || echo "Final deletion failed"
+                
+                # 最終確認
+                sleep 30
+                ULTIMATE_STATUS=$(aws cloudformation describe-stacks --stack-name "$STACK_NAME" --query 'Stacks[0].StackStatus' --output text 2>/dev/null || echo "STACK_NOT_FOUND")
+                if [ "$ULTIMATE_STATUS" = "STACK_NOT_FOUND" ]; then
+                  echo "🎉 Stack finally deleted successfully!"
+                else
+                  echo "💥 Stack still exists with status: $ULTIMATE_STATUS"
+                  echo "The stack will be ignored for new deployments."
+                fi
               else
                 echo "✅ Stack successfully deleted!"
               fi
