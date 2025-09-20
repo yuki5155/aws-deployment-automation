@@ -217,17 +217,17 @@ jobs:
                 echo "⚠️ Using nuclear option: Creating empty template to force stack deletion"
                 
                 # 空のCloudFormationテンプレートを作成
-                cat > /tmp/empty-template.json << 'EOF'
-{
-  "AWSTemplateFormatVersion": "2010-09-09",
-  "Description": "Empty template for stack cleanup",
-  "Resources": {
-    "DummyResource": {
-      "Type": "AWS::CloudFormation::WaitConditionHandle"
-    }
-  }
-}
-EOF
+                cat > /tmp/empty-template.json << 'EMPTY_TEMPLATE'
+                {
+                  "AWSTemplateFormatVersion": "2010-09-09",
+                  "Description": "Empty template for stack cleanup",
+                  "Resources": {
+                    "DummyResource": {
+                      "Type": "AWS::CloudFormation::WaitConditionHandle"
+                    }
+                  }
+                }
+                EMPTY_TEMPLATE
                 
                 # 空のテンプレートでスタックを更新（リソースを削除）
                 echo "Updating stack with empty template..."
