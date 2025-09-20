@@ -12,6 +12,16 @@ on:
           - dev
           - staging
           - prod
+      action:
+        description: 'Action to perform'
+        required: true
+        default: 'deploy'
+        type: choice
+        options:
+          - plan
+          - diff
+          - deploy
+          - destroy
       minCapacity:
         description: 'Minimum Aurora capacity (ACU)'
         required: false
@@ -28,13 +38,19 @@ on:
         default: '60'
         type: string
 
+env:
+  AWS_REGION: ${{ secrets.AWS_REGION }}
+  PROJECT_NAME: ${{ secrets.PROJECT_NAME }}
+
 permissions:
   id-token: write
   contents: read
 
 jobs:
   deploy-database:
+    name: Database Stack ${{ github.event.inputs.action || 'deploy' }}
     runs-on: ubuntu-latest
+    environment: ${{ github.event.inputs.environment == 'prod' && 'production' || 'staging' }}
     
     steps:
       - name: Checkout code
@@ -52,6 +68,7 @@ jobs:
         with:
           role-to-assume: ${{ secrets.AWS_ROLE_TO_ASSUME }}
           aws-region: ${{ secrets.AWS_REGION }}
+          role-session-name: GitHubActions-DatabaseStackDeploy-${{ github.event.inputs.environment }}
 
       - name: Install dependencies
         run: |
@@ -63,9 +80,33 @@ jobs:
           cd iac
           npm run build
 
-      - name: Deploy Database Stack
+      - name: Validate inputs
+        run: |
+          echo "=== Database Stack Deployment ==="
+          echo "Environment: ${{ github.event.inputs.environment }}"
+          echo "Action: ${{ github.event.inputs.action }}"
+          echo "Min Capacity: ${{ github.event.inputs.minCapacity }} ACU"
+          echo "Max Capacity: ${{ github.event.inputs.maxCapacity }} ACU"
+          echo "Auto Pause: ${{ github.event.inputs.autoPauseMinutes }} minutes"
+          echo "Project Name: ${PROJECT_NAME}"
+          echo "=================================="
+
+      - name: CDK Plan (Diff)
+        if: github.event.inputs.action == 'plan' || github.event.inputs.action == 'diff'
         run: |
           cd iac
+          echo "🔍 Showing planned changes for Database Stack..."
+          cdk diff --app "npx ts-node bin/database.ts" \
+            --context environment="${{ github.event.inputs.environment }}" \
+            --context minCapacity="${{ github.event.inputs.minCapacity }}" \
+            --context maxCapacity="${{ github.event.inputs.maxCapacity }}" \
+            --context autoPauseMinutes="${{ github.event.inputs.autoPauseMinutes }}"
+
+      - name: Deploy Database Stack
+        if: github.event.inputs.action == 'deploy'
+        run: |
+          cd iac
+          echo "🚀 Deploying Database Stack..."
           cdk deploy --app "npx ts-node bin/database.ts" \
             --context environment="${{ github.event.inputs.environment }}" \
             --context minCapacity="${{ github.event.inputs.minCapacity }}" \
@@ -73,10 +114,22 @@ jobs:
             --context autoPauseMinutes="${{ github.event.inputs.autoPauseMinutes }}" \
             --require-approval never \
             --outputs-file database-outputs.json
-        env:
-          PROJECT_NAME: ${{ secrets.PROJECT_NAME }}
+        
+      - name: Destroy Database Stack
+        if: github.event.inputs.action == 'destroy'
+        run: |
+          cd iac
+          echo "🗑️ Destroying Database Stack..."
+          echo "⚠️ WARNING: This will delete the database and all data!"
+          cdk destroy --app "npx ts-node bin/database.ts" \
+            --context environment="${{ github.event.inputs.environment }}" \
+            --context minCapacity="${{ github.event.inputs.minCapacity }}" \
+            --context maxCapacity="${{ github.event.inputs.maxCapacity }}" \
+            --context autoPauseMinutes="${{ github.event.inputs.autoPauseMinutes }}" \
+            --force
 
       - name: Upload deployment outputs
+        if: github.event.inputs.action == 'deploy'
         uses: actions/upload-artifact@v4
         with:
           name: database-outputs-${{ github.event.inputs.environment }}
@@ -84,14 +137,22 @@ jobs:
           retention-days: 30
 
       - name: Display deployment summary
+        if: github.event.inputs.action == 'deploy'
         run: |
           echo "✅ Database Stack deployed successfully!"
+          echo ""
+          echo "📋 Deployment Details:"
           echo "Environment: ${{ github.event.inputs.environment }}"
           echo "Min Capacity: ${{ github.event.inputs.minCapacity }} ACU"
           echo "Max Capacity: ${{ github.event.inputs.maxCapacity }} ACU"
           echo "Auto Pause: ${{ github.event.inputs.autoPauseMinutes }} minutes"
           echo ""
-          echo "📋 Next steps:"
+          echo "🔗 Next Steps:"
           echo "1. Deploy Backend Stack to connect to the database"
-          echo "2. Check stack outputs in AWS Console"
-          echo "3. View database credentials in AWS Secrets Manager"
+          echo "2. Check stack outputs: aws cloudformation describe-stacks --stack-name ${PROJECT_NAME}-${{ github.event.inputs.environment }}-DatabaseStack"
+          echo "3. View database credentials: aws secretsmanager get-secret-value --secret-id ${PROJECT_NAME}-${{ github.event.inputs.environment }}-db-credentials"
+          echo ""
+          if [ -f iac/database-outputs.json ]; then
+            echo "📊 Stack Outputs:"
+            cat iac/database-outputs.json | jq '.'
+          fi
