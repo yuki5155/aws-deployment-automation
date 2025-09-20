@@ -96,7 +96,7 @@ jobs:
         run: |
           cd iac
           echo "🔍 Showing planned changes for Database Stack..."
-          cdk diff --app "npx ts-node bin/database.ts" \
+          npx cdk diff --app "npx ts-node bin/database.ts" \
             --context environment="${{ github.event.inputs.environment }}" \
             --context minCapacity="${{ github.event.inputs.minCapacity }}" \
             --context maxCapacity="${{ github.event.inputs.maxCapacity }}" \
@@ -107,7 +107,7 @@ jobs:
         run: |
           cd iac
           echo "🚀 Deploying Database Stack..."
-          cdk deploy --app "npx ts-node bin/database.ts" \
+          npx cdk deploy --app "npx ts-node bin/database.ts" \
             --context environment="${{ github.event.inputs.environment }}" \
             --context minCapacity="${{ github.event.inputs.minCapacity }}" \
             --context maxCapacity="${{ github.event.inputs.maxCapacity }}" \
@@ -121,7 +121,7 @@ jobs:
           cd iac
           echo "🗑️ Destroying Database Stack..."
           echo "⚠️ WARNING: This will delete the database and all data!"
-          cdk destroy --app "npx ts-node bin/database.ts" \
+          npx cdk destroy --app "npx ts-node bin/database.ts" \
             --context environment="${{ github.event.inputs.environment }}" \
             --context minCapacity="${{ github.event.inputs.minCapacity }}" \
             --context maxCapacity="${{ github.event.inputs.maxCapacity }}" \
