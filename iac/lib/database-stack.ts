@@ -19,7 +19,7 @@ export interface DatabaseStackProps extends cdk.StackProps {
 
 export class DatabaseStack extends cdk.Stack {
   public readonly cluster: rds.DatabaseCluster;
-  public readonly secret: secretsmanager.Secret;
+  public readonly secret: secretsmanager.ISecret;
   public readonly securityGroup: ec2.SecurityGroup;
   private readonly projectName: string;
 
@@ -64,25 +64,16 @@ export class DatabaseStack extends cdk.Stack {
       'Allow PostgreSQL access from VPC'
     );
 
-    // データベース認証情報用のSecret Managerシークレットを作成
-    this.secret = new secretsmanager.Secret(this, 'DatabaseSecret', {
-      secretName: createResourceName(this.projectName, environment, 'db-credentials'),
-      description: `${this.projectName} ${environment} PostgreSQL credentials`,
-      generateSecretString: {
-        secretStringTemplate: JSON.stringify({ username: 'postgres' }),
-        generateStringKey: 'password',
-        excludeCharacters: '"@/\\\'',
-        passwordLength: 32,
-      },
-    });
-
-    // Aurora Serverless v2クラスターを作成
+    // Aurora Serverless v2クラスターを作成（RDSが自動的にSecret Managerを作成・管理）
     this.cluster = new rds.DatabaseCluster(this, 'DatabaseCluster', {
       engine: rds.DatabaseClusterEngine.auroraPostgres({
         version: rds.AuroraPostgresEngineVersion.VER_15_4,
       }),
       clusterIdentifier: createResourceName(this.projectName, environment, 'db-cluster'),
-      credentials: rds.Credentials.fromSecret(this.secret),
+      credentials: rds.Credentials.fromGeneratedSecret('postgres', {
+        secretName: createResourceName(this.projectName, environment, 'db-credentials'),
+        excludeCharacters: '"@/\\\'',
+      }),
       vpc: vpc,
       vpcSubnets: {
         subnetType: ec2.SubnetType.PRIVATE_WITH_EGRESS,
@@ -103,6 +94,9 @@ export class DatabaseStack extends cdk.Stack {
     // Data API を有効化
     const cfnCluster = this.cluster.node.defaultChild as rds.CfnDBCluster;
     cfnCluster.enableHttpEndpoint = true;
+
+    // RDSによって自動生成されたシークレットを取得
+    this.secret = this.cluster.secret!
 
     // 出力
     new cdk.CfnOutput(this, 'ClusterIdentifier', {
