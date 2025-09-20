@@ -32,9 +32,6 @@ export class DatabaseStack extends cdk.Stack {
     const autoPauseMinutes = props.autoPauseMinutes || 60;
     this.projectName = props.projectName;
 
-    // 既存リソースとの競合を避けるため、タイムスタンプサフィックスを追加
-    const timestamp = Date.now().toString().slice(-6); // 最後の6桁を使用
-
     console.log(`🗄️ Creating Database Stack`);
     console.log(`   Min Capacity: ${minCapacity} ACU`);
     console.log(`   Max Capacity: ${maxCapacity} ACU`);
@@ -50,14 +47,14 @@ export class DatabaseStack extends cdk.Stack {
       vpcSubnets: {
         subnetType: ec2.SubnetType.PRIVATE_WITH_EGRESS,
       },
-      subnetGroupName: createResourceName(this.projectName, environment, `db-subnet-group-${timestamp}`),
+      subnetGroupName: createResourceName(this.projectName, environment, 'db-subnet-group'),
     });
 
     // データベース用のセキュリティグループを作成
     this.securityGroup = new ec2.SecurityGroup(this, 'DatabaseSecurityGroup', {
       vpc: vpc,
       description: `${this.projectName} ${environment} Database Security Group`,
-      securityGroupName: createResourceName(this.projectName, environment, `db-sg-${timestamp}`),
+      securityGroupName: createResourceName(this.projectName, environment, 'db-sg'),
     });
 
     // PostgreSQLポート（5432）への接続を許可
@@ -72,7 +69,7 @@ export class DatabaseStack extends cdk.Stack {
       engine: rds.DatabaseClusterEngine.auroraPostgres({
         version: rds.AuroraPostgresEngineVersion.VER_15_4,
       }),
-      clusterIdentifier: createResourceName(this.projectName, environment, `db-cluster-${timestamp}`),
+      clusterIdentifier: createResourceName(this.projectName, environment, 'db-cluster'),
       credentials: rds.Credentials.fromGeneratedSecret('postgres', {
         excludeCharacters: '"@/\\\'',
       }),
