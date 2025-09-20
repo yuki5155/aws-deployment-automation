@@ -2,7 +2,7 @@
 import * as cdk from 'aws-cdk-lib';
 import * as path from 'path';
 import { BackendStack } from '../lib/backend-stack';
-import { getProjectName, getEnvironment, getCostLevel, getContainerPort, getImageTag, getCpu, getMemory, getDesiredCount, getCdkDefaultAccount, getCdkDefaultRegion, validateCostLevel } from '../lib/config/env';
+import { getProjectName, getEnvironment, getContainerPort, getImageTag, getCpu, getMemory, getDesiredCount, getCdkDefaultAccount, getCdkDefaultRegion } from '../lib/config/env';
 import { getBackendDomain } from '../lib/utils/domain-utils';
 import { STACK_TYPES, createStackName, createDefaultTags } from '../lib/config/constants';
 
@@ -11,7 +11,6 @@ const projectName = getProjectName();
 
 // Context から設定を取得
 const environment = getEnvironment(app, 'dev');
-const costLevel = getCostLevel(app);
 const rootDomain = app.node.tryGetContext('rootDomain') || process.env.ROOT_DOMAIN;
 const domainName = rootDomain ? getBackendDomain(rootDomain, environment) : undefined;
 const containerPort = getContainerPort(app);
@@ -19,16 +18,16 @@ const imageTag = getImageTag();
 const cpu = getCpu();
 const memory = getMemory();
 const desiredCount = getDesiredCount();
+const databaseStackName = app.node.tryGetContext('databaseStackName') || `${projectName}-${environment}-DatabaseStack`;
 
 const stackName = createStackName(projectName, environment, STACK_TYPES.BACKEND);
 
 // バリデーション
-validateCostLevel(costLevel);
+// 特にバリデーションが必要な項目は現在なし
 
 console.log('=========================');
 console.log(`Project Name: ${projectName}`);
 console.log(`Environment: ${environment}`);
-console.log(`Cost Level: ${costLevel}`);
 console.log(`Stack Name: ${stackName}`);
 console.log(`Domain Name: ${domainName}`);
 console.log(`Image Tag: ${imageTag}`);
@@ -36,6 +35,7 @@ console.log(`Container Port: ${containerPort}`);
 console.log(`CPU: ${cpu}`);
 console.log(`Memory: ${memory}`);
 console.log(`Desired Count: ${desiredCount}`);
+console.log(`Database Stack Name: ${databaseStackName}`);
 
 try {
   // BackendStackを作成
@@ -48,6 +48,7 @@ try {
     cpu,
     memory,
     desiredCount,
+    databaseStackName,
     /* If you don't specify 'env', this stack will be environment-agnostic.
      * Account/Region-dependent features and context lookups will not work,
      * but a single synthesized template can be deployed anywhere. */
@@ -61,10 +62,10 @@ try {
     // env: { account: '123456789012', region: 'us-east-1' },
 
     /* For more information, see https://docs.aws.amazon.com/cdk/latest/guide/environments.html */
-    tags: createDefaultTags(projectName, environment, STACK_TYPES.BACKEND, costLevel)
+    tags: createDefaultTags(projectName, environment, STACK_TYPES.BACKEND, 'backend')
   });
 
-  console.log(`Successfully created ${stackName} with cost level: ${costLevel}`);
+  console.log(`Successfully created ${stackName}`);
 } catch (error) {
   console.error('Failed to create BackendStack:', error.message);
   process.exit(1);

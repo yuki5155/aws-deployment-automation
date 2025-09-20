@@ -212,6 +212,50 @@ Resources:
                   - 'acm:AddTagsToCertificate'
                   - 'acm:RemoveTagsFromCertificate'
                 Resource: '*'
+              
+              # RDS 権限 (Aurora Serverless用)
+              - Effect: Allow
+                Action:
+                  - 'rds:CreateDBCluster'
+                  - 'rds:DeleteDBCluster'
+                  - 'rds:DescribeDBClusters'
+                  - 'rds:ModifyDBCluster'
+                  - 'rds:AddTagsToResource'
+                  - 'rds:RemoveTagsFromResource'
+                  - 'rds:ListTagsForResource'
+                Resource: 
+                  - !Sub 'arn:aws:rds:${AWS::Region}:${AWS::AccountId}:cluster:*-*-db-cluster'
+              - Effect: Allow
+                Action:
+                  - 'rds:CreateDBSubnetGroup'
+                  - 'rds:DeleteDBSubnetGroup'
+                  - 'rds:DescribeDBSubnetGroups'
+                  - 'rds:ModifyDBSubnetGroup'
+                Resource: 
+                  - !Sub 'arn:aws:rds:${AWS::Region}:${AWS::AccountId}:subgrp:*-*-db-subnet-group'
+              - Effect: Allow
+                Action:
+                  - 'rds:DescribeDBClusterParameters'
+                  - 'rds:DescribeDBClusterParameterGroups'
+                Resource: '*'
+              
+              # Secrets Manager 権限 (データベース認証情報用)
+              - Effect: Allow
+                Action:
+                  - 'secretsmanager:CreateSecret'
+                  - 'secretsmanager:DeleteSecret'
+                  - 'secretsmanager:DescribeSecret'
+                  - 'secretsmanager:GetSecretValue'
+                  - 'secretsmanager:UpdateSecret'
+                  - 'secretsmanager:PutSecretValue'
+                  - 'secretsmanager:TagResource'
+                  - 'secretsmanager:UntagResource'
+                Resource: 
+                  - !Sub 'arn:aws:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:*-*-db-credentials-*'
+              - Effect: Allow
+                Action:
+                  - 'secretsmanager:ListSecrets'
+                Resource: '*'
 
 Outputs:
   RoleArn:

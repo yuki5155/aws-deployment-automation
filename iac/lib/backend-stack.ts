@@ -8,6 +8,7 @@ import * as iam from 'aws-cdk-lib/aws-iam';
 import * as certificatemanager from 'aws-cdk-lib/aws-certificatemanager';
 import * as route53 from 'aws-cdk-lib/aws-route53';
 import * as route53targets from 'aws-cdk-lib/aws-route53-targets';
+import * as secretsmanager from 'aws-cdk-lib/aws-secretsmanager';
 import { Construct } from 'constructs';
 import { STACK_TYPES, createEcrRepositoryName, createEcsClusterName, createEcsServiceName, createEcsTaskDefinitionName, createLogGroupName, createVpcLookupTags } from './config/constants';
 import { getCorsEnvironmentConfig } from './utils/cors-utils';
@@ -22,6 +23,8 @@ export interface BackendStackProps extends cdk.StackProps {
   memory?: number;
   desiredCount?: number;
   projectName: string;
+  // データベースStackからの情報（オプション）
+  databaseStackName?: string;
 }
 
 export class BackendStack extends cdk.Stack {
@@ -44,9 +47,10 @@ export class BackendStack extends cdk.Stack {
     const desiredCount = props.desiredCount || 1;
     this.projectName = props.projectName;
 
-    // コストレベルをコンテキストから取得（デフォルトはstandard）
-    const costLevel = this.node.tryGetContext('costLevel') as 'minimal' | 'standard' | 'high-availability' || 'standard';
-    console.log(`Using cost level: ${costLevel}`);
+    // ECSサービスの期待インスタンス数を取得（デフォルト: 本番は2、その他は1）
+    const defaultDesiredCount = environment === 'prod' ? 2 : 1;
+    const finalDesiredCount = desiredCount || defaultDesiredCount;
+    console.log(`ECS desired count: ${finalDesiredCount}`);
 
     // ECRリポジトリ名を環境に基づいて生成
     const ecrRepositoryName = createEcrRepositoryName(this.projectName, environment);
@@ -118,12 +122,34 @@ export class BackendStack extends cdk.Stack {
       removalPolicy: cdk.RemovalPolicy.DESTROY,
     });
 
+    // Secret Managerからシークレットを取得する権限を持つタスクロールを作成
+    const taskRole = new iam.Role(this, 'BackendTaskRole', {
+      assumedBy: new iam.ServicePrincipal('ecs-tasks.amazonaws.com'),
+      description: 'Task role for backend ECS service',
+    });
+
+    // Secret Manager読み取り権限を追加
+    taskRole.addToPolicy(new iam.PolicyStatement({
+      effect: iam.Effect.ALLOW,
+      actions: [
+        'secretsmanager:GetSecretValue',
+        'secretsmanager:DescribeSecret'
+      ],
+      resources: [
+        `arn:aws:secretsmanager:${this.region}:${this.account}:secret:${this.projectName}-${environment}-*`
+      ],
+    }));
+
     // タスク定義を作成
     const taskDefinition = new ecs.FargateTaskDefinition(this, 'BackendTaskDefinition', {
       family: createEcsTaskDefinitionName(this.projectName, environment),
       cpu: cpu,
       memoryLimitMiB: memory,
+      taskRole: taskRole,
     });
+
+    // データベース情報を取得（データベーススタックがデプロイされている場合）
+    const databaseConfig = this.getDatabaseConfig(environment, props.databaseStackName);
 
     // コンテナを追加
     const container = taskDefinition.addContainer('backend-container', {
@@ -138,7 +164,10 @@ export class BackendStack extends cdk.Stack {
         PORT: containerPort.toString(),
         // CORS設定（ドメインベース）
         ...this.buildCorsEnvironmentConfig(environment, props.domainName),
+        // データベース接続情報
+        ...(databaseConfig.environmentVariables || {}),
       },
+      secrets: databaseConfig.secrets,
       healthCheck: {
         command: ['CMD-SHELL', `curl -f http://localhost:${containerPort}/health || exit 1`],
         interval: cdk.Duration.seconds(30),
@@ -185,10 +214,10 @@ export class BackendStack extends cdk.Stack {
       cluster: this.cluster,
       taskDefinition: taskDefinition,
       serviceName: createEcsServiceName(this.projectName, environment),
-      desiredCount: desiredCount,
-      assignPublicIp: costLevel === 'minimal', // minimalの場合はパブリックIP割り当て
+      desiredCount: finalDesiredCount,
+      assignPublicIp: environment === 'dev', // 開発環境のみパブリックIP割り当て（コスト削減）
       vpcSubnets: {
-        subnetType: costLevel === 'minimal' 
+        subnetType: environment === 'dev' 
           ? ec2.SubnetType.PUBLIC 
           : ec2.SubnetType.PRIVATE_WITH_EGRESS,
       },
@@ -406,5 +435,44 @@ export class BackendStack extends cdk.Stack {
     console.log(`✅ Domain: ${domainName}`);
     console.log(`✅ Root domain: ${rootDomain}`);
     console.log(`✅ Certificate created for: ${domainName}`);
+  }
+
+  private getDatabaseConfig(environment: string, databaseStackName?: string): {
+    environmentVariables?: Record<string, string>;
+    secrets?: Record<string, ecs.Secret>;
+  } {
+    // RDSスタックからの自動取得を試行
+    const dbStackName = databaseStackName || `${this.projectName}-${environment}-DatabaseStack`;
+    
+    try {
+      // データベースStackからエクスポートされた値を取得
+      const clusterEndpoint = cdk.Fn.importValue(`${dbStackName}-ClusterEndpoint`);
+      const clusterPort = cdk.Fn.importValue(`${dbStackName}-ClusterPort`);
+      const databaseName = cdk.Fn.importValue(`${dbStackName}-DatabaseName`);
+      const secretArn = cdk.Fn.importValue(`${dbStackName}-SecretArn`);
+      
+      // Secret Managerからシークレットを取得
+      const databaseSecret = secretsmanager.Secret.fromSecretCompleteArn(this, 'DatabaseSecret', secretArn);
+      
+      console.log(`✅ Database configuration imported from Aurora Serverless stack: ${dbStackName}`);
+      
+      return {
+        environmentVariables: {
+          POSTGRES_HOST: clusterEndpoint,
+          POSTGRES_PORT: clusterPort,
+          POSTGRES_DB: databaseName,
+        },
+        secrets: {
+          POSTGRES_USER: ecs.Secret.fromSecretsManager(databaseSecret, 'username'),
+          POSTGRES_PASSWORD: ecs.Secret.fromSecretsManager(databaseSecret, 'password'),
+        },
+      };
+    } catch (error) {
+      console.warn(`⚠️ Could not import database configuration from ${dbStackName}:`, error.message);
+      console.log(`ℹ️ Backend will be deployed without database configuration`);
+      console.log(`ℹ️ To use database: Deploy the database stack first, then redeploy the backend`);
+      
+      return {};
+    }
   }
 } 

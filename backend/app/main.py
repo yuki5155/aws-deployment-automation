@@ -30,7 +30,35 @@ async def health_check():
     """
     Health check endpoint to verify the service is running
     """
-    return {"status": "healthy", "message": "Service is running"}
+    # サービス基本情報
+    health_status = {
+        "status": "healthy",
+        "message": "Service is running",
+        "environment": os.getenv("ENV", "unknown"),
+        "database": {
+            "configured": False,
+            "connected": False,
+            "message": "Database not configured"
+        }
+    }
+    
+    # データベース接続情報の確認
+    postgres_host = os.getenv("POSTGRES_HOST")
+    if postgres_host:
+        health_status["database"]["configured"] = True
+        try:
+            # データベース接続テスト
+            if test_connection():
+                health_status["database"]["connected"] = True
+                health_status["database"]["message"] = "Database connection successful"
+            else:
+                health_status["database"]["message"] = "Database connection failed"
+                health_status["status"] = "degraded"
+        except Exception as e:
+            health_status["database"]["message"] = "Database connection error"
+            health_status["status"] = "degraded"
+    
+    return health_status
 
 
 @app.post("/postsession")

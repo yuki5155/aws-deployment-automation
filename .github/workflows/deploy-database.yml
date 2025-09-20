@@ -1,0 +1,97 @@
+name: Deploy Database Stack
+
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: 'Deployment environment'
+        required: true
+        default: 'dev'
+        type: choice
+        options:
+          - dev
+          - staging
+          - prod
+      minCapacity:
+        description: 'Minimum Aurora capacity (ACU)'
+        required: false
+        default: '0.5'
+        type: string
+      maxCapacity:
+        description: 'Maximum Aurora capacity (ACU)'
+        required: false
+        default: '2'
+        type: string
+      autoPauseMinutes:
+        description: 'Auto-pause time in minutes (0 for no pause)'
+        required: false
+        default: '60'
+        type: string
+
+permissions:
+  id-token: write
+  contents: read
+
+jobs:
+  deploy-database:
+    runs-on: ubuntu-latest
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '18'
+          cache: 'npm'
+          cache-dependency-path: 'iac/package-lock.json'
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_TO_ASSUME }}
+          aws-region: ${{ secrets.AWS_REGION }}
+
+      - name: Install dependencies
+        run: |
+          cd iac
+          npm ci
+
+      - name: Build TypeScript
+        run: |
+          cd iac
+          npm run build
+
+      - name: Deploy Database Stack
+        run: |
+          cd iac
+          cdk deploy --app "npx ts-node bin/database.ts" \
+            --context environment="${{ github.event.inputs.environment }}" \
+            --context minCapacity="${{ github.event.inputs.minCapacity }}" \
+            --context maxCapacity="${{ github.event.inputs.maxCapacity }}" \
+            --context autoPauseMinutes="${{ github.event.inputs.autoPauseMinutes }}" \
+            --require-approval never \
+            --outputs-file database-outputs.json
+        env:
+          PROJECT_NAME: ${{ secrets.PROJECT_NAME }}
+
+      - name: Upload deployment outputs
+        uses: actions/upload-artifact@v4
+        with:
+          name: database-outputs-${{ github.event.inputs.environment }}
+          path: iac/database-outputs.json
+          retention-days: 30
+
+      - name: Display deployment summary
+        run: |
+          echo "✅ Database Stack deployed successfully!"
+          echo "Environment: ${{ github.event.inputs.environment }}"
+          echo "Min Capacity: ${{ github.event.inputs.minCapacity }} ACU"
+          echo "Max Capacity: ${{ github.event.inputs.maxCapacity }} ACU"
+          echo "Auto Pause: ${{ github.event.inputs.autoPauseMinutes }} minutes"
+          echo ""
+          echo "📋 Next steps:"
+          echo "1. Deploy Backend Stack to connect to the database"
+          echo "2. Check stack outputs in AWS Console"
+          echo "3. View database credentials in AWS Secrets Manager"
