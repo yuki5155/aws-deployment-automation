@@ -100,6 +100,10 @@ export class DatabaseStack extends cdk.Stack {
       writer: rds.ClusterInstance.serverlessV2('writer'),
     });
 
+    // Data API を有効化
+    const cfnCluster = this.cluster.node.defaultChild as rds.CfnDBCluster;
+    cfnCluster.enableHttpEndpoint = true;
+
     // 出力
     new cdk.CfnOutput(this, 'ClusterIdentifier', {
       value: this.cluster.clusterIdentifier,
