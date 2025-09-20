@@ -37,9 +37,6 @@ on:
         required: false
         default: '60'
         type: string
-  push:
-    branches:
-      - feature/introduce-postgres-7
 
 env:
   AWS_REGION: ${{ secrets.AWS_REGION }}
