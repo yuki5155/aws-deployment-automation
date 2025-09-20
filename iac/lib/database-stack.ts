@@ -71,7 +71,6 @@ export class DatabaseStack extends cdk.Stack {
       }),
       clusterIdentifier: createResourceName(this.projectName, environment, 'db-cluster'),
       credentials: rds.Credentials.fromGeneratedSecret('postgres', {
-        secretName: createResourceName(this.projectName, environment, 'db-credentials'),
         excludeCharacters: '"@/\\\'',
       }),
       vpc: vpc,
