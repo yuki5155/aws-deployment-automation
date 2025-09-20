@@ -159,11 +159,32 @@ jobs:
             fi
           done
           
-          # CloudFormationスタックを強制削除
-          echo "Force deleting CloudFormation stack..."
-          aws cloudformation delete-stack --stack-name "$STACK_NAME" || echo "Stack deletion failed"
+          # CloudFormationスタックの状態確認と強制削除
+          echo "Checking CloudFormation stack status..."
+          STACK_STATUS=$(aws cloudformation describe-stacks --stack-name "$STACK_NAME" --query 'Stacks[0].StackStatus' --output text 2>/dev/null || echo "STACK_NOT_FOUND")
+          echo "Current stack status: $STACK_STATUS"
           
-          echo "✅ Cleanup completed. Some resources may take time to fully delete."
+          if [ "$STACK_STATUS" = "DELETE_FAILED" ]; then
+            echo "Stack is in DELETE_FAILED state, attempting to retain and delete..."
+            # 失敗したリソースをスキップして削除
+            aws cloudformation delete-stack --stack-name "$STACK_NAME" || echo "Stack deletion failed"
+            
+            # 少し待機してから再確認
+            sleep 30
+            STACK_STATUS_AFTER=$(aws cloudformation describe-stacks --stack-name "$STACK_NAME" --query 'Stacks[0].StackStatus' --output text 2>/dev/null || echo "STACK_NOT_FOUND")
+            
+            if [ "$STACK_STATUS_AFTER" != "STACK_NOT_FOUND" ] && [ "$STACK_STATUS_AFTER" = "DELETE_FAILED" ]; then
+              echo "Stack still in DELETE_FAILED state. Manual intervention may be required."
+              echo "Try deleting the stack manually from AWS Console with 'Skip resources' option."
+            fi
+          elif [ "$STACK_STATUS" != "STACK_NOT_FOUND" ]; then
+            echo "Deleting stack in status: $STACK_STATUS"
+            aws cloudformation delete-stack --stack-name "$STACK_NAME" || echo "Stack deletion failed"
+          else
+            echo "Stack not found - already deleted"
+          fi
+          
+          echo "✅ Cleanup completed. Check AWS Console if stack deletion failed."
 
       - name: Upload deployment outputs
         if: github.event.inputs.action == 'deploy'
