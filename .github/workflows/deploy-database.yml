@@ -121,12 +121,49 @@ jobs:
           cd iac
           echo "🗑️ Destroying Database Stack..."
           echo "⚠️ WARNING: This will delete the database and all data!"
+          
+          # まずCDKでの削除を試行
           npx cdk destroy --app "npx ts-node bin/database.ts" \
             --context environment="${{ github.event.inputs.environment }}" \
             --context minCapacity="${{ github.event.inputs.minCapacity }}" \
             --context maxCapacity="${{ github.event.inputs.maxCapacity }}" \
             --context autoPauseMinutes="${{ github.event.inputs.autoPauseMinutes }}" \
-            --force
+            --force || echo "CDK destroy failed, proceeding with manual cleanup"
+          
+          # 強制的にリソースを削除
+          echo "🔧 Force deleting remaining resources..."
+          STACK_NAME="${PROJECT_NAME}-${{ github.event.inputs.environment }}-DatabaseStack"
+          
+          # RDSクラスターを強制削除
+          CLUSTER_ID="${PROJECT_NAME}-${{ github.event.inputs.environment }}-db-cluster"
+          echo "Deleting RDS cluster: $CLUSTER_ID"
+          aws rds delete-db-cluster \
+            --db-cluster-identifier "$CLUSTER_ID" \
+            --skip-final-snapshot \
+            --delete-automated-backups || echo "RDS cluster not found or already deleted"
+          
+          # クラスター削除完了を待機
+          echo "Waiting for RDS cluster deletion..."
+          aws rds wait db-cluster-deleted --db-cluster-identifier "$CLUSTER_ID" || echo "Wait timeout or cluster not found"
+          
+          # Secret Managerのシークレットを削除
+          echo "Deleting secrets..."
+          aws secretsmanager list-secrets \
+            --query "SecretList[?contains(Name, '$PROJECT_NAME-${{ github.event.inputs.environment }}-db')].ARN" \
+            --output text | while read -r SECRET_ARN; do
+            if [ -n "$SECRET_ARN" ]; then
+              echo "Deleting secret: $SECRET_ARN"
+              aws secretsmanager delete-secret \
+                --secret-id "$SECRET_ARN" \
+                --force-delete-without-recovery || echo "Secret deletion failed"
+            fi
+          done
+          
+          # CloudFormationスタックを強制削除
+          echo "Force deleting CloudFormation stack..."
+          aws cloudformation delete-stack --stack-name "$STACK_NAME" || echo "Stack deletion failed"
+          
+          echo "✅ Cleanup completed. Some resources may take time to fully delete."
 
       - name: Upload deployment outputs
         if: github.event.inputs.action == 'deploy'
