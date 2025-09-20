@@ -2,6 +2,11 @@ name: Deploy Database Stack
 
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - feature/introduce-postgres-7
+    paths:
+      - '.github/workflows/deploy-database.yml'
     inputs:
       environment:
         description: 'Deployment environment'
