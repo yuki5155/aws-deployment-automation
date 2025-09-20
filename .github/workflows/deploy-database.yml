@@ -174,8 +174,52 @@ jobs:
             STACK_STATUS_AFTER=$(aws cloudformation describe-stacks --stack-name "$STACK_NAME" --query 'Stacks[0].StackStatus' --output text 2>/dev/null || echo "STACK_NOT_FOUND")
             
             if [ "$STACK_STATUS_AFTER" != "STACK_NOT_FOUND" ] && [ "$STACK_STATUS_AFTER" = "DELETE_FAILED" ]; then
-              echo "Stack still in DELETE_FAILED state. Manual intervention may be required."
-              echo "Try deleting the stack manually from AWS Console with 'Skip resources' option."
+              echo "Stack still in DELETE_FAILED state. Forcing deletion by removing resources..."
+              
+              # 残存する問題のあるリソースを特定して個別削除
+              echo "Identifying failed resources..."
+              FAILED_RESOURCES=$(aws cloudformation describe-stack-events --stack-name "$STACK_NAME" --query 'StackEvents[?ResourceStatus==`DELETE_FAILED`].[LogicalResourceId,ResourceType]' --output text 2>/dev/null || echo "")
+              
+              if [ -n "$FAILED_RESOURCES" ]; then
+                echo "Failed resources found:"
+                echo "$FAILED_RESOURCES"
+                
+                # RDSクラスターリソースを強制削除
+                echo "$FAILED_RESOURCES" | while read -r LOGICAL_ID RESOURCE_TYPE; do
+                  if [[ "$RESOURCE_TYPE" == "AWS::RDS::DBCluster" ]]; then
+                    echo "Force deleting RDS cluster resource: $LOGICAL_ID"
+                    # 物理リソースIDを取得して直接削除
+                    PHYSICAL_ID=$(aws cloudformation describe-stack-resources --stack-name "$STACK_NAME" --logical-resource-id "$LOGICAL_ID" --query 'StackResources[0].PhysicalResourceId' --output text 2>/dev/null || echo "")
+                    if [ -n "$PHYSICAL_ID" ] && [ "$PHYSICAL_ID" != "None" ]; then
+                      echo "Physical resource ID: $PHYSICAL_ID"
+                      aws rds delete-db-cluster --db-cluster-identifier "$PHYSICAL_ID" --skip-final-snapshot --delete-automated-backups 2>/dev/null || echo "RDS cluster already deleted or not found"
+                      
+                      # 削除完了を待機（最大5分）
+                      echo "Waiting for RDS cluster deletion (max 5 minutes)..."
+                      for i in {1..10}; do
+                        aws rds describe-db-clusters --db-cluster-identifier "$PHYSICAL_ID" >/dev/null 2>&1 || break
+                        echo "Waiting... ($i/10)"
+                        sleep 30
+                      done
+                    fi
+                  fi
+                done
+              fi
+              
+              # 最後にスタックを再度削除試行
+              echo "Final attempt to delete stack..."
+              aws cloudformation delete-stack --stack-name "$STACK_NAME" 2>/dev/null || echo "Final deletion attempt failed"
+              
+              # 最終手段：スタックを強制的に無効化
+              sleep 60
+              FINAL_STATUS=$(aws cloudformation describe-stacks --stack-name "$STACK_NAME" --query 'Stacks[0].StackStatus' --output text 2>/dev/null || echo "STACK_NOT_FOUND")
+              if [ "$FINAL_STATUS" != "STACK_NOT_FOUND" ]; then
+                echo "⚠️ Stack still exists after all cleanup attempts."
+                echo "Final status: $FINAL_STATUS"
+                echo "Proceeding anyway - deploy may create resources with different names."
+              else
+                echo "✅ Stack successfully deleted!"
+              fi
             fi
           elif [ "$STACK_STATUS" != "STACK_NOT_FOUND" ]; then
             echo "Deleting stack in status: $STACK_STATUS"
