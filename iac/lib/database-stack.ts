@@ -18,7 +18,7 @@ export interface DatabaseStackProps extends cdk.StackProps {
 }
 
 export class DatabaseStack extends cdk.Stack {
-  public readonly cluster: rds.ServerlessCluster;
+  public readonly cluster: rds.DatabaseCluster;
   public readonly secret: secretsmanager.Secret;
   public readonly securityGroup: ec2.SecurityGroup;
   private readonly projectName: string;
@@ -77,7 +77,7 @@ export class DatabaseStack extends cdk.Stack {
     });
 
     // Aurora Serverless v2クラスターを作成
-    this.cluster = new rds.ServerlessCluster(this, 'DatabaseCluster', {
+    this.cluster = new rds.DatabaseCluster(this, 'DatabaseCluster', {
       engine: rds.DatabaseClusterEngine.auroraPostgres({
         version: rds.AuroraPostgresEngineVersion.VER_15_4,
       }),
@@ -89,16 +89,15 @@ export class DatabaseStack extends cdk.Stack {
       },
       securityGroups: [this.securityGroup],
       subnetGroup: subnetGroup,
-      scaling: {
-        autoPause: cdk.Duration.minutes(autoPauseMinutes),
-        minCapacity: this.getCapacityUnit(minCapacity),
-        maxCapacity: this.getCapacityUnit(maxCapacity),
-      },
+      serverlessV2MinCapacity: minCapacity,
+      serverlessV2MaxCapacity: maxCapacity,
       defaultDatabaseName: 'maindb',
-      enableDataApi: true,
       deletionProtection: environment === 'prod', // 本番環境では削除保護を有効
       removalPolicy: environment === 'prod' ? cdk.RemovalPolicy.SNAPSHOT : cdk.RemovalPolicy.DESTROY,
-      backupRetention: environment === 'prod' ? cdk.Duration.days(30) : cdk.Duration.days(7),
+      backup: {
+        retention: environment === 'prod' ? cdk.Duration.days(30) : cdk.Duration.days(7),
+      },
+      writer: rds.ClusterInstance.serverlessV2('writer'),
     });
 
     // 出力
@@ -159,17 +158,4 @@ export class DatabaseStack extends cdk.Stack {
     });
   }
 
-  private getCapacityUnit(acu: number): rds.AuroraCapacityUnit {
-    // Aurora Capacity Units (ACU) を対応する定数にマッピング
-    if (acu <= 0.5) return rds.AuroraCapacityUnit.ACU_2;
-    if (acu <= 1) return rds.AuroraCapacityUnit.ACU_2;
-    if (acu <= 2) return rds.AuroraCapacityUnit.ACU_2;
-    if (acu <= 4) return rds.AuroraCapacityUnit.ACU_4;
-    if (acu <= 8) return rds.AuroraCapacityUnit.ACU_8;
-    if (acu <= 16) return rds.AuroraCapacityUnit.ACU_16;
-    if (acu <= 32) return rds.AuroraCapacityUnit.ACU_32;
-    if (acu <= 64) return rds.AuroraCapacityUnit.ACU_64;
-    if (acu <= 192) return rds.AuroraCapacityUnit.ACU_192;
-    return rds.AuroraCapacityUnit.ACU_384;
-  }
 }
