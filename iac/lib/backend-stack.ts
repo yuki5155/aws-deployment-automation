@@ -367,27 +367,13 @@ export class BackendStack extends cdk.Stack {
   }
 
   private createOrGetRepository(repositoryName: string): { repository: ecr.IRepository; isNewRepository: boolean } {
-    // GitHub Actionsから既存スタックの存在状況を取得
-    const stackExists = this.node.tryGetContext('stackExists');
-    const forceRecreate = this.node.tryGetContext('forceRecreateRepository');
-    
-    // デバッグ情報を出力
-    console.log(`🔍 Stack existence check: stackExists=${stackExists}`);
-    console.log(`🔍 Force recreate flag: forceRecreate=${forceRecreate}`);
-    
-    // 強制再作成が明示的に要求されても、ECRリポジトリは保護
-    if (forceRecreate === 'true') {
-      console.log(`🔄 Force recreate requested but ECR repository will be preserved: ${repositoryName}`);
-      // ECRリポジトリは再作成せず、既存を使用
-    }
-    
-    // それ以外は既存リポジトリを優先使用
+    // 既存リポジトリの使用を試行
     try {
       const existingRepository = ecr.Repository.fromRepositoryName(this, 'ExistingRepository', repositoryName);
-      console.log(`✅ Using existing repository: ${repositoryName}`);
+      console.log(`✅ Using existing ECR repository: ${repositoryName}`);
       return { repository: existingRepository, isNewRepository: false };
     } catch (error) {
-      console.log(`ℹ️ No existing repository found, creating new one: ${repositoryName}`);
+      console.log(`ℹ️ ECR repository not found, creating new one: ${repositoryName}`);
       return this.createNewRepository(repositoryName);
     }
   }

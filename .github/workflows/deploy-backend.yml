@@ -444,7 +444,7 @@ jobs:
           
           echo "Final hasImages value: $HAS_IMAGES"
           
-          CONTEXTS="--context environment=${{ github.event.inputs.environment }} --context costLevel=standard --context rootDomain=${{ secrets.ROOT_DOMAIN }} --context containerPort=${{ github.event.inputs.container_port || 8000 }} --context stackExists=${{ needs.push-to-ecr.outputs.stack-exists }} --context forceRecreateRepository=${{ github.event.inputs.force_recreate }} --context hasImages=$HAS_IMAGES"
+          CONTEXTS="--context environment=${{ github.event.inputs.environment }} --context costLevel=standard --context rootDomain=${{ secrets.ROOT_DOMAIN }} --context containerPort=${{ github.event.inputs.container_port || 8000 }} --context hasImages=$HAS_IMAGES"
           
           echo "Context parameters: $CONTEXTS"
           echo "🔍 Automatic certificate and hosted zone detection enabled"
