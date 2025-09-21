@@ -48,6 +48,7 @@ export class DatabaseStack extends cdk.Stack {
         subnetType: ec2.SubnetType.PRIVATE_WITH_EGRESS,
       },
       subnetGroupName: createResourceName(this.projectName, environment, 'db-subnet-group'),
+      removalPolicy: environment === 'prod' ? cdk.RemovalPolicy.RETAIN : cdk.RemovalPolicy.DESTROY,
     });
 
     // データベース用のセキュリティグループを作成
