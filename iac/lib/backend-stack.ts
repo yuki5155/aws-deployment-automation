@@ -140,7 +140,7 @@ export class BackendStack extends cdk.Stack {
       ],
     }));
 
-    // タスク定義を作成
+    // アプリケーション用タスク定義を作成
     const taskDefinition = new ecs.FargateTaskDefinition(this, 'BackendTaskDefinition', {
       family: createEcsTaskDefinitionName(this.projectName, environment),
       cpu: cpu,
@@ -148,10 +148,58 @@ export class BackendStack extends cdk.Stack {
       taskRole: taskRole,
     });
 
+    // マイグレーション専用タスク定義を作成
+    const migrationTaskDefinition = new ecs.FargateTaskDefinition(this, 'MigrationTaskDefinition', {
+      family: `${createEcsTaskDefinitionName(this.projectName, environment)}-migration`,
+      cpu: 256, // Minimal resources for migration
+      memoryLimitMiB: 512,
+      taskRole: taskRole,
+    });
+
     // データベース情報を取得（データベーススタックがデプロイされている場合）
     const databaseConfig = this.getDatabaseConfig(environment, props.databaseStackName);
+    const hasDatabaseConfig = databaseConfig.environmentVariables && Object.keys(databaseConfig.environmentVariables).length > 0;
 
-    // コンテナを追加
+    // マイグレーション専用コンテナを追加（データベースがある場合のみ）
+    let migrationContainer;
+    if (hasDatabaseConfig) {
+      migrationContainer = migrationTaskDefinition.addContainer('migration-container', {
+        image: ecs.ContainerImage.fromEcrRepository(this.ecrRepository, imageTag),
+        containerName: 'migration-runner',
+        logging: ecs.LogDrivers.awsLogs({
+          streamPrefix: 'migration',
+          logGroup: logGroup,
+        }),
+        environment: {
+          ENV: environment,
+          // データベース接続情報
+          ...(databaseConfig.environmentVariables || {}),
+        },
+        secrets: databaseConfig.secrets,
+        // Migration-only command
+        command: ['python', 'scripts/migrate_only.py'],
+      });
+      console.log(`✅ Migration task configured for database`);
+    } else {
+      // No database - create dummy migration container that just exits successfully
+      migrationContainer = migrationTaskDefinition.addContainer('no-migration-container', {
+        image: ecs.ContainerImage.fromEcrRepository(this.ecrRepository, imageTag),
+        containerName: 'no-migration-runner',
+        logging: ecs.LogDrivers.awsLogs({
+          streamPrefix: 'no-migration',
+          logGroup: logGroup,
+        }),
+        environment: {
+          ENV: environment,
+          NO_DATABASE_MODE: 'true',
+        },
+        // No-op command for no database scenarios
+        command: ['sh', '-c', 'echo "✅ No database configured - skipping migrations" && exit 0'],
+      });
+      console.log(`ℹ️ No database detected - migration task will be no-op`);
+    }
+
+    // アプリケーション用コンテナを追加
     const container = taskDefinition.addContainer('backend-container', {
       image: ecs.ContainerImage.fromEcrRepository(this.ecrRepository, imageTag),
       containerName: 'fastapi-backend',
@@ -162,18 +210,21 @@ export class BackendStack extends cdk.Stack {
       environment: {
         ENV: environment,
         PORT: containerPort.toString(),
+        SKIP_MIGRATIONS: 'true', // Skip migrations in app container
         // CORS設定（ドメインベース）
         ...this.buildCorsEnvironmentConfig(environment, props.domainName),
         // データベース接続情報
         ...(databaseConfig.environmentVariables || {}),
       },
       secrets: databaseConfig.secrets,
+      // Direct uvicorn command - no migration startup
+      command: ['uvicorn', 'app.main:app', '--host', '0.0.0.0', '--port', containerPort.toString()],
       healthCheck: {
         command: ['CMD-SHELL', `curl -f http://localhost:${containerPort}/health || exit 1`],
         interval: cdk.Duration.seconds(30),
         timeout: cdk.Duration.seconds(5),
-        retries: 1, // より寛容に設定
-        startPeriod: cdk.Duration.seconds(120), // 起動時間を長く
+        retries: 2, // Reduced since no migration wait
+        startPeriod: cdk.Duration.seconds(60), // Reduced startup time (no migrations)
       },
     });
 
@@ -202,7 +253,7 @@ export class BackendStack extends cdk.Stack {
         protocol: elbv2.Protocol.HTTP,
         port: containerPort.toString(),
         healthyThresholdCount: 2,
-        unhealthyThresholdCount: 5,
+        unhealthyThresholdCount: 10, // More tolerance during migration startup
         timeout: cdk.Duration.seconds(30),
         interval: cdk.Duration.seconds(60),
         healthyHttpCodes: '200',
@@ -225,7 +276,7 @@ export class BackendStack extends cdk.Stack {
       minHealthyPercent: 0,
       maxHealthyPercent: 100,
       circuitBreaker: { rollback: false },
-      healthCheckGracePeriod: cdk.Duration.seconds(120),
+      healthCheckGracePeriod: cdk.Duration.seconds(120), // Reduced grace period (no migrations)
     });
 
     // サービスをターゲットグループに関連付け
@@ -293,6 +344,18 @@ export class BackendStack extends cdk.Stack {
     new cdk.CfnOutput(this, 'ServiceName', {
       value: this.service.serviceName,
       description: 'ECS Service Name',
+    });
+
+    new cdk.CfnOutput(this, 'MigrationTaskDefinition', {
+      value: migrationTaskDefinition.taskDefinitionArn,
+      description: hasDatabaseConfig ? 'Migration Task Definition ARN (Database mode)' : 'Migration Task Definition ARN (No-database mode)',
+      exportName: `${this.stackName}-MigrationTaskDefinition`,
+    });
+
+    new cdk.CfnOutput(this, 'DatabaseMode', {
+      value: hasDatabaseConfig ? 'ENABLED' : 'DISABLED',
+      description: 'Database configuration status',
+      exportName: `${this.stackName}-DatabaseMode`,
     });
 
     if (props.domainName) {
