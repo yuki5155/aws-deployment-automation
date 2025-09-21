@@ -537,16 +537,36 @@ jobs:
           
           # VPCとサブネット情報を取得（NetworkStackから）
           NETWORK_STACK_NAME="${PROJECT_NAME}-${{ github.event.inputs.environment }}-NetworkStack"
-          PRIVATE_SUBNETS=$(aws cloudformation describe-stacks \
-            --stack-name "$NETWORK_STACK_NAME" \
-            --query 'Stacks[0].Outputs[?contains(OutputKey, `PrivateSubnet`)].OutputValue' \
-            --output text | tr '\t' ',' 2>/dev/null || echo "")
           
-          if [ -n "$PRIVATE_SUBNETS" ]; then
-              SUBNET_CONFIG="--network-configuration awsvpcConfiguration={subnets=[$PRIVATE_SUBNETS],assignPublicIp=DISABLED}"
+          # dev環境: パブリックサブネット（直接インターネットアクセス）
+          # その他環境（stg/prod等）: プライベートサブネット（NAT Gateway経由でインターネットアクセス）
+          # どちらもインターネット経由でSecrets Managerにアクセス可能
+          if [ "${{ github.event.inputs.environment }}" = "dev" ]; then
+            PUBLIC_SUBNETS=$(aws cloudformation describe-stacks \
+              --stack-name "$NETWORK_STACK_NAME" \
+              --query 'Stacks[0].Outputs[?contains(OutputKey, `PublicSubnet`)].OutputValue' \
+              --output text | tr '\t' ',' 2>/dev/null || echo "")
+            
+            if [ -n "$PUBLIC_SUBNETS" ]; then
+                SUBNET_CONFIG="--network-configuration awsvpcConfiguration={subnets=[$PUBLIC_SUBNETS],assignPublicIp=ENABLED}"
+                echo "📋 Using public subnets for dev environment: $PUBLIC_SUBNETS"
+            else
+                echo "⚠️ WARNING: Could not get public subnet info"
+                SUBNET_CONFIG=""
+            fi
           else
-              echo "⚠️ WARNING: Could not get subnet info, using default configuration"
-              SUBNET_CONFIG=""
+            PRIVATE_SUBNETS=$(aws cloudformation describe-stacks \
+              --stack-name "$NETWORK_STACK_NAME" \
+              --query 'Stacks[0].Outputs[?contains(OutputKey, `PrivateSubnet`)].OutputValue' \
+              --output text | tr '\t' ',' 2>/dev/null || echo "")
+            
+            if [ -n "$PRIVATE_SUBNETS" ]; then
+                SUBNET_CONFIG="--network-configuration awsvpcConfiguration={subnets=[$PRIVATE_SUBNETS],assignPublicIp=DISABLED}"
+                echo "📋 Using private subnets with NAT Gateway for internet access: $PRIVATE_SUBNETS"
+            else
+                echo "⚠️ WARNING: Could not get private subnet info"
+                SUBNET_CONFIG=""
+            fi
           fi
           
           echo "======================================="
@@ -898,16 +918,36 @@ jobs:
           
           # VPCとサブネット情報を取得（NetworkStackから）
           NETWORK_STACK_NAME="${PROJECT_NAME}-${ENVIRONMENT}-NetworkStack"
-          PRIVATE_SUBNETS=$(aws cloudformation describe-stacks \
-            --stack-name "$NETWORK_STACK_NAME" \
-            --query 'Stacks[0].Outputs[?contains(OutputKey, `PrivateSubnet`)].OutputValue' \
-            --output text | tr '\t' ',' 2>/dev/null || echo "")
           
-          if [ -n "$PRIVATE_SUBNETS" ]; then
-              SUBNET_CONFIG="--network-configuration awsvpcConfiguration={subnets=[$PRIVATE_SUBNETS],assignPublicIp=DISABLED}"
+          # dev環境: パブリックサブネット（直接インターネットアクセス）
+          # その他環境（stg/prod等）: プライベートサブネット（NAT Gateway経由でインターネットアクセス）
+          # どちらもインターネット経由でSecrets Managerにアクセス可能
+          if [ "$ENVIRONMENT" = "dev" ]; then
+            PUBLIC_SUBNETS=$(aws cloudformation describe-stacks \
+              --stack-name "$NETWORK_STACK_NAME" \
+              --query 'Stacks[0].Outputs[?contains(OutputKey, `PublicSubnet`)].OutputValue' \
+              --output text | tr '\t' ',' 2>/dev/null || echo "")
+            
+            if [ -n "$PUBLIC_SUBNETS" ]; then
+                SUBNET_CONFIG="--network-configuration awsvpcConfiguration={subnets=[$PUBLIC_SUBNETS],assignPublicIp=ENABLED}"
+                echo "📋 Using public subnets for dev environment: $PUBLIC_SUBNETS"
+            else
+                echo "⚠️ WARNING: Could not get public subnet info"
+                SUBNET_CONFIG=""
+            fi
           else
-              echo "⚠️ WARNING: Could not get subnet info, using default configuration"
-              SUBNET_CONFIG=""
+            PRIVATE_SUBNETS=$(aws cloudformation describe-stacks \
+              --stack-name "$NETWORK_STACK_NAME" \
+              --query 'Stacks[0].Outputs[?contains(OutputKey, `PrivateSubnet`)].OutputValue' \
+              --output text | tr '\t' ',' 2>/dev/null || echo "")
+            
+            if [ -n "$PRIVATE_SUBNETS" ]; then
+                SUBNET_CONFIG="--network-configuration awsvpcConfiguration={subnets=[$PRIVATE_SUBNETS],assignPublicIp=DISABLED}"
+                echo "📋 Using private subnets for production environment: $PRIVATE_SUBNETS"
+            else
+                echo "⚠️ WARNING: Could not get private subnet info"
+                SUBNET_CONFIG=""
+            fi
           fi
           
           echo "======================================="
