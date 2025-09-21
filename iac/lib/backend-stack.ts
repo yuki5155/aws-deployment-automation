@@ -346,7 +346,7 @@ export class BackendStack extends cdk.Stack {
       description: 'ECS Service Name',
     });
 
-    new cdk.CfnOutput(this, 'MigrationTaskDefinition', {
+    new cdk.CfnOutput(this, 'MigrationTaskDefinitionArn', {
       value: migrationTaskDefinition.taskDefinitionArn,
       description: hasDatabaseConfig ? 'Migration Task Definition ARN (Database mode)' : 'Migration Task Definition ARN (No-database mode)',
       exportName: `${this.stackName}-MigrationTaskDefinition`,
