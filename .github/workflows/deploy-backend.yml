@@ -200,9 +200,9 @@ jobs:
       
       - name: Cleanup existing ECR repository (first deployment only)
         id: cleanup-repository
-        if: steps.check-stack.outputs.stack-exists == 'false'
+        if: false  # DISABLED: Too dangerous - can delete existing repositories
         run: |
-          ECR_REPOSITORY="${PROJECT_NAME}-${{ steps.set-env.outputs.environment }}-fastapi-backend"
+          ECR_REPOSITORY="${PROJECT_NAME}-${{ steps.set-env.outputs.environment }}-backend"
           
           echo "=== Checking for existing ECR repository to cleanup ==="
           echo "Repository name: $ECR_REPOSITORY"
@@ -265,7 +265,7 @@ jobs:
           else
             echo "⚠️ Could not find ECR repository URI in stack outputs"
             # フォールバック: 標準的な命名規則を使用
-            ECR_REPOSITORY="${PROJECT_NAME}-${{ steps.set-env.outputs.environment }}-fastapi-backend"
+            ECR_REPOSITORY="${PROJECT_NAME}-${{ steps.set-env.outputs.environment }}-backend"
             echo "📦 Using fallback repository name: $ECR_REPOSITORY"
             
             # フォールバック名でECRリポジトリの存在確認
@@ -855,10 +855,20 @@ jobs:
           else
             ENVIRONMENT="${{ needs.push-to-ecr.outputs.environment }}"
           fi
-          CLUSTER_NAME="${PROJECT_NAME}-${ENVIRONMENT}-BackendCluster"
-          SERVICE_NAME="${PROJECT_NAME}-${ENVIRONMENT}-BackendService"
+          CLUSTER_NAME="${PROJECT_NAME}-${ENVIRONMENT}-backend-cluster"
+          SERVICE_NAME="${PROJECT_NAME}-${ENVIRONMENT}-backend-service"
           TASK_FAMILY="${PROJECT_NAME}-${ENVIRONMENT}-backend-task-definition"
           IMAGE_URI="${{ needs.push-to-ecr.outputs.image-uri }}"
+          
+          # IMAGE_URIが空の場合、ECRから最新イメージを取得
+          if [ -z "$IMAGE_URI" ] || [ "$IMAGE_URI" = "" ]; then
+            echo "⚠️ IMAGE_URI is empty, fetching latest image from ECR..."
+            ECR_REPOSITORY="${PROJECT_NAME}-${ENVIRONMENT}-backend"
+            ACCOUNT_ID=$(aws sts get-caller-identity --query Account --output text)
+            REGION=$(aws configure get region)
+            IMAGE_URI="${ACCOUNT_ID}.dkr.ecr.${REGION}.amazonaws.com/${ECR_REPOSITORY}:latest"
+            echo "📋 Using latest image: $IMAGE_URI"
+          fi
           
           echo "=== Updating ECS service ==="
           echo "Environment: $ENVIRONMENT"
