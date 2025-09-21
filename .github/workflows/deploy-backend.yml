@@ -476,6 +476,115 @@ jobs:
           AWS_DEFAULT_REGION: ${{ secrets.AWS_REGION }}
           ENVIRONMENT: ${{ github.event.inputs.environment }}
       
+      - name: Run Database Migrations
+        if: github.event.inputs.action == 'deploy'
+        run: |
+          echo "=== Running Database Migrations ==="
+          
+          STACK_NAME="${PROJECT_NAME}-${{ github.event.inputs.environment }}-BackendStack"
+          CLUSTER_NAME="${PROJECT_NAME}-${{ github.event.inputs.environment }}-backend-cluster"
+          
+          # クラスター名とマイグレーションタスク定義を取得
+          MIGRATION_TASK_DEF=$(aws cloudformation describe-stacks \
+            --stack-name "$STACK_NAME" \
+            --query 'Stacks[0].Outputs[?OutputKey==`MigrationTaskDefinitionArn`].OutputValue' \
+            --output text)
+          
+          # データベースモードを確認
+          DATABASE_MODE=$(aws cloudformation describe-stacks \
+            --stack-name "$STACK_NAME" \
+            --query 'Stacks[0].Outputs[?OutputKey==`DatabaseMode`].OutputValue' \
+            --output text)
+          
+          echo "📊 Configuration detected:"
+          echo "   Database Mode: $DATABASE_MODE"
+          echo "   Cluster: $CLUSTER_NAME"
+          echo "   Migration Task: $(basename $MIGRATION_TASK_DEF)"
+          
+          # VPCとサブネット情報を取得（NetworkStackから）
+          NETWORK_STACK_NAME="${PROJECT_NAME}-${{ github.event.inputs.environment }}-NetworkStack"
+          PRIVATE_SUBNETS=$(aws cloudformation describe-stacks \
+            --stack-name "$NETWORK_STACK_NAME" \
+            --query 'Stacks[0].Outputs[?contains(OutputKey, `PrivateSubnet`)].OutputValue' \
+            --output text | tr '\t' ',' 2>/dev/null || echo "")
+          
+          if [ -n "$PRIVATE_SUBNETS" ]; then
+              SUBNET_CONFIG="--network-configuration awsvpcConfiguration={subnets=[$PRIVATE_SUBNETS],assignPublicIp=DISABLED}"
+          else
+              echo "⚠️ WARNING: Could not get subnet info, using default configuration"
+              SUBNET_CONFIG=""
+          fi
+          
+          echo "======================================="
+          
+          if [ "$DATABASE_MODE" = "ENABLED" ]; then
+              echo "🔄 Running database migrations..."
+              echo "   Mode: Database migrations"
+          else
+              echo "⏭️ Running no-op migration task..."
+              echo "   Mode: No database (skipping migrations)"
+          fi
+          
+          echo "======================================="
+          
+          # マイグレーションタスクを実行
+          MIGRATION_TASK_ARN=$(aws ecs run-task \
+            --cluster "$CLUSTER_NAME" \
+            --task-definition "$MIGRATION_TASK_DEF" \
+            --launch-type FARGATE \
+            $SUBNET_CONFIG \
+            --query 'tasks[0].taskArn' \
+            --output text)
+          
+          if [ "$MIGRATION_TASK_ARN" = "None" ] || [ -z "$MIGRATION_TASK_ARN" ]; then
+              echo "❌ Failed to start migration task"
+              exit 1
+          fi
+          
+          echo "📋 Migration task started: $(basename $MIGRATION_TASK_ARN)"
+          
+          if [ "$DATABASE_MODE" = "ENABLED" ]; then
+              echo "⏳ Waiting for database migrations to complete..."
+          else
+              echo "⏳ Waiting for no-op task to complete..."
+          fi
+          
+          # マイグレーションタスクの完了を待機
+          aws ecs wait tasks-stopped \
+            --cluster "$CLUSTER_NAME" \
+            --tasks "$MIGRATION_TASK_ARN"
+          
+          # マイグレーション結果を確認
+          EXIT_CODE=$(aws ecs describe-tasks \
+            --cluster "$CLUSTER_NAME" \
+            --tasks "$MIGRATION_TASK_ARN" \
+            --query 'tasks[0].containers[0].exitCode' \
+            --output text)
+          
+          if [ "$EXIT_CODE" = "0" ]; then
+              if [ "$DATABASE_MODE" = "ENABLED" ]; then
+                  echo "✅ Database migrations completed successfully!"
+              else
+                  echo "✅ No-database deployment completed successfully!"
+              fi
+          else
+              echo "❌ Migration task failed with exit code: $EXIT_CODE"
+              echo "📋 Check CloudWatch logs for details:"
+              echo "   Log Group: /ecs/${PROJECT_NAME}-${{ github.event.inputs.environment }}-backend"
+              if [ "$DATABASE_MODE" = "ENABLED" ]; then
+                  echo "   Log Stream: migration/migration-runner/$(basename $MIGRATION_TASK_ARN)"
+              else
+                  echo "   Log Stream: no-migration/no-migration-runner/$(basename $MIGRATION_TASK_ARN)"
+              fi
+              exit 1
+          fi
+          
+          echo "======================================="
+          echo "🎉 Migration process completed successfully!"
+        env:
+          AWS_DEFAULT_REGION: ${{ secrets.AWS_REGION }}
+          ENVIRONMENT: ${{ github.event.inputs.environment }}
+      
       - name: Post-deployment verification
         if: github.event.inputs.action == 'deploy'
         run: |
@@ -721,6 +830,118 @@ jobs:
           aws ecs wait services-stable --cluster $CLUSTER_NAME --services $SERVICE_NAME
           
           echo "=== Service updated successfully ==="
+      
+      - name: Run Database Migrations (Update Mode)
+        run: |
+          echo "=== Running Database Migrations (Update Mode) ==="
+          
+          # 環境名を取得（手動実行時は入力値、自動時はpush-to-ecrの出力）
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            ENVIRONMENT="${{ github.event.inputs.environment }}"
+          else
+            ENVIRONMENT="${{ needs.push-to-ecr.outputs.environment }}"
+          fi
+          
+          STACK_NAME="${PROJECT_NAME}-${ENVIRONMENT}-BackendStack"
+          CLUSTER_NAME="${PROJECT_NAME}-${ENVIRONMENT}-backend-cluster"
+          
+          # クラスター名とマイグレーションタスク定義を取得
+          MIGRATION_TASK_DEF=$(aws cloudformation describe-stacks \
+            --stack-name "$STACK_NAME" \
+            --query 'Stacks[0].Outputs[?OutputKey==`MigrationTaskDefinitionArn`].OutputValue' \
+            --output text)
+          
+          # データベースモードを確認
+          DATABASE_MODE=$(aws cloudformation describe-stacks \
+            --stack-name "$STACK_NAME" \
+            --query 'Stacks[0].Outputs[?OutputKey==`DatabaseMode`].OutputValue' \
+            --output text)
+          
+          echo "📊 Configuration detected:"
+          echo "   Database Mode: $DATABASE_MODE"
+          echo "   Cluster: $CLUSTER_NAME"
+          echo "   Migration Task: $(basename $MIGRATION_TASK_DEF)"
+          
+          # VPCとサブネット情報を取得（NetworkStackから）
+          NETWORK_STACK_NAME="${PROJECT_NAME}-${ENVIRONMENT}-NetworkStack"
+          PRIVATE_SUBNETS=$(aws cloudformation describe-stacks \
+            --stack-name "$NETWORK_STACK_NAME" \
+            --query 'Stacks[0].Outputs[?contains(OutputKey, `PrivateSubnet`)].OutputValue' \
+            --output text | tr '\t' ',' 2>/dev/null || echo "")
+          
+          if [ -n "$PRIVATE_SUBNETS" ]; then
+              SUBNET_CONFIG="--network-configuration awsvpcConfiguration={subnets=[$PRIVATE_SUBNETS],assignPublicIp=DISABLED}"
+          else
+              echo "⚠️ WARNING: Could not get subnet info, using default configuration"
+              SUBNET_CONFIG=""
+          fi
+          
+          echo "======================================="
+          
+          if [ "$DATABASE_MODE" = "ENABLED" ]; then
+              echo "🔄 Running database migrations..."
+              echo "   Mode: Database migrations (Update deployment)"
+          else
+              echo "⏭️ Running no-op migration task..."
+              echo "   Mode: No database (skipping migrations)"
+          fi
+          
+          echo "======================================="
+          
+          # マイグレーションタスクを実行
+          MIGRATION_TASK_ARN=$(aws ecs run-task \
+            --cluster "$CLUSTER_NAME" \
+            --task-definition "$MIGRATION_TASK_DEF" \
+            --launch-type FARGATE \
+            $SUBNET_CONFIG \
+            --query 'tasks[0].taskArn' \
+            --output text)
+          
+          if [ "$MIGRATION_TASK_ARN" = "None" ] || [ -z "$MIGRATION_TASK_ARN" ]; then
+              echo "❌ Failed to start migration task"
+              exit 1
+          fi
+          
+          echo "📋 Migration task started: $(basename $MIGRATION_TASK_ARN)"
+          
+          if [ "$DATABASE_MODE" = "ENABLED" ]; then
+              echo "⏳ Waiting for database migrations to complete..."
+          else
+              echo "⏳ Waiting for no-op task to complete..."
+          fi
+          
+          # マイグレーションタスクの完了を待機
+          aws ecs wait tasks-stopped \
+            --cluster "$CLUSTER_NAME" \
+            --tasks "$MIGRATION_TASK_ARN"
+          
+          # マイグレーション結果を確認
+          EXIT_CODE=$(aws ecs describe-tasks \
+            --cluster "$CLUSTER_NAME" \
+            --tasks "$MIGRATION_TASK_ARN" \
+            --query 'tasks[0].containers[0].exitCode' \
+            --output text)
+          
+          if [ "$EXIT_CODE" = "0" ]; then
+              if [ "$DATABASE_MODE" = "ENABLED" ]; then
+                  echo "✅ Database migrations completed successfully!"
+              else
+                  echo "✅ No-database deployment completed successfully!"
+              fi
+          else
+              echo "❌ Migration task failed with exit code: $EXIT_CODE"
+              echo "📋 Check CloudWatch logs for details:"
+              echo "   Log Group: /ecs/${PROJECT_NAME}-${ENVIRONMENT}-backend"
+              if [ "$DATABASE_MODE" = "ENABLED" ]; then
+                  echo "   Log Stream: migration/migration-runner/$(basename $MIGRATION_TASK_ARN)"
+              else
+                  echo "   Log Stream: no-migration/no-migration-runner/$(basename $MIGRATION_TASK_ARN)"
+              fi
+              exit 1
+          fi
+          
+          echo "======================================="
+          echo "🎉 Migration process completed successfully (Update Mode)!"
 
   # 通知
   notify-success:
