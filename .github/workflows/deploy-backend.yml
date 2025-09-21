@@ -484,6 +484,40 @@ jobs:
           STACK_NAME="${PROJECT_NAME}-${{ github.event.inputs.environment }}-BackendStack"
           CLUSTER_NAME="${PROJECT_NAME}-${{ github.event.inputs.environment }}-backend-cluster"
           
+          # スタックの存在確認
+          echo "📋 Checking if BackendStack exists: $STACK_NAME"
+          if ! aws cloudformation describe-stacks --stack-name "$STACK_NAME" >/dev/null 2>&1; then
+            echo "❌ BackendStack does not exist: $STACK_NAME"
+            echo "💡 This usually means:"
+            echo "   1. The stack deployment failed in a previous step"
+            echo "   2. The stack name is incorrect"
+            echo "   3. Migration step is running before stack creation completes"
+            echo ""
+            echo "🔍 Available Backend stacks:"
+            aws cloudformation list-stacks --stack-status-filter CREATE_COMPLETE UPDATE_COMPLETE --query 'StackSummaries[?contains(StackName, `Backend`)].{Name:StackName,Status:StackStatus}' --output table || echo "No Backend stacks found"
+            exit 1
+          fi
+          
+          echo "✅ BackendStack exists: $STACK_NAME"
+          
+          # デプロイメントモードを確認
+          DEPLOYMENT_MODE=$(aws cloudformation describe-stacks \
+            --stack-name "$STACK_NAME" \
+            --query 'Stacks[0].Outputs[?OutputKey==`DeploymentMode`].OutputValue' \
+            --output text 2>/dev/null || echo "")
+          
+          echo "📋 Deployment mode: $DEPLOYMENT_MODE"
+          
+          # ECRのみモードの場合はマイグレーションをスキップ
+          if [[ "$DEPLOYMENT_MODE" == *"ECR-ONLY"* ]]; then
+            echo "⏭️ ECR-ONLY mode detected - skipping migrations"
+            echo "💡 To run migrations:"
+            echo "   1. Push Docker image to ECR"
+            echo "   2. Re-run deployment to create ECS resources"
+            echo "   3. Migrations will run automatically after ECS deployment"
+            exit 0
+          fi
+          
           # クラスター名とマイグレーションタスク定義を取得
           MIGRATION_TASK_DEF=$(aws cloudformation describe-stacks \
             --stack-name "$STACK_NAME" \
