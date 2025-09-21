@@ -375,26 +375,19 @@ export class BackendStack extends cdk.Stack {
     console.log(`🔍 Stack existence check: stackExists=${stackExists}`);
     console.log(`🔍 Force recreate flag: forceRecreate=${forceRecreate}`);
     
-    if (stackExists === 'true' && forceRecreate !== 'true') {
-      // 既存スタックがある場合、既存のリポジトリを使用
+    // 強制再作成が明示的に要求されても、ECRリポジトリは保護
+    if (forceRecreate === 'true') {
+      console.log(`🔄 Force recreate requested but ECR repository will be preserved: ${repositoryName}`);
+      // ECRリポジトリは再作成せず、既存を使用
+    }
+    
+    // それ以外は既存リポジトリを優先使用
+    try {
       const existingRepository = ecr.Repository.fromRepositoryName(this, 'ExistingRepository', repositoryName);
-      console.log(`✅ Using existing repository from stack: ${repositoryName}`);
-      
-      // 既存リポジトリを使用する場合、イメージの存在も確認
-      const hasImages = this.node.tryGetContext('hasImages');
-      if (hasImages !== 'true') {
-        console.log(`⚠️ WARNING: Using existing repository but image existence not confirmed`);
-        console.log(`ℹ️ This may cause ECS deployment failures`);
-      }
-      
+      console.log(`✅ Using existing repository: ${repositoryName}`);
       return { repository: existingRepository, isNewRepository: false };
-    } else {
-      // 新規作成（初回デプロイまたは強制再作成）
-      if (forceRecreate === 'true') {
-        console.log(`🔄 Force recreate requested: ${repositoryName}`);
-      } else {
-        console.log(`🆕 First deployment - creating new repository: ${repositoryName}`);
-      }
+    } catch (error) {
+      console.log(`ℹ️ No existing repository found, creating new one: ${repositoryName}`);
       return this.createNewRepository(repositoryName);
     }
   }
@@ -402,10 +395,12 @@ export class BackendStack extends cdk.Stack {
 
 
   private createNewRepository(repositoryName: string): { repository: ecr.IRepository; isNewRepository: boolean } {
+    const environment = this.node.tryGetContext('environment') || 'dev';
+    
     const newRepository = new ecr.Repository(this, 'BackendRepository', {
       repositoryName: repositoryName,
-      removalPolicy: cdk.RemovalPolicy.DESTROY,
-      autoDeleteImages: true, // CloudFormation削除時にイメージも自動削除
+      removalPolicy: environment === 'prod' ? cdk.RemovalPolicy.RETAIN : cdk.RemovalPolicy.DESTROY,
+      autoDeleteImages: environment !== 'prod', // 本番以外でのみ自動削除
       imageScanOnPush: true,
       lifecycleRules: [
         {
