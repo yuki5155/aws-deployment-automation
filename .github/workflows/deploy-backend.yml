@@ -202,7 +202,7 @@ jobs:
         id: cleanup-repository
         if: steps.check-stack.outputs.stack-exists == 'false'
         run: |
-          ECR_REPOSITORY="${PROJECT_NAME}-${{ steps.set-env.outputs.environment }}-backend"
+          ECR_REPOSITORY="${PROJECT_NAME}-${{ steps.set-env.outputs.environment }}-fastapi-backend"
           
           echo "=== Checking for existing ECR repository to cleanup ==="
           echo "Repository name: $ECR_REPOSITORY"
@@ -265,7 +265,7 @@ jobs:
           else
             echo "⚠️ Could not find ECR repository URI in stack outputs"
             # フォールバック: 標準的な命名規則を使用
-            ECR_REPOSITORY="${PROJECT_NAME}-${{ steps.set-env.outputs.environment }}-backend"
+            ECR_REPOSITORY="${PROJECT_NAME}-${{ steps.set-env.outputs.environment }}-fastapi-backend"
             echo "📦 Using fallback repository name: $ECR_REPOSITORY"
             
             # フォールバック名でECRリポジトリの存在確認
@@ -857,7 +857,7 @@ jobs:
           fi
           CLUSTER_NAME="${PROJECT_NAME}-${ENVIRONMENT}-BackendCluster"
           SERVICE_NAME="${PROJECT_NAME}-${ENVIRONMENT}-BackendService"
-          TASK_FAMILY="${PROJECT_NAME}-${ENVIRONMENT}-BackendTaskDefinition"
+          TASK_FAMILY="${PROJECT_NAME}-${ENVIRONMENT}-backend-task-definition"
           IMAGE_URI="${{ needs.push-to-ecr.outputs.image-uri }}"
           
           echo "=== Updating ECS service ==="
