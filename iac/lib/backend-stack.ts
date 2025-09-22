@@ -374,17 +374,10 @@ export class BackendStack extends cdk.Stack {
   }
 
   private createOrGetRepository(repositoryName: string): { repository: ecr.IRepository; isNewRepository: boolean } {
-    // CDKの内部的な存在確認（try-catchでエラーハンドリング）
-    try {
-      // 既存リポジトリの取得を試行
-      const existingRepository = ecr.Repository.fromRepositoryName(this, 'ExistingRepository', repositoryName);
-      console.log(`✅ Using existing ECR repository: ${repositoryName}`);
-      return { repository: existingRepository, isNewRepository: false };
-    } catch {
-      // 存在しない場合は新規作成
-      console.log(`🆕 Creating new ECR repository: ${repositoryName}`);
-      return this.createNewRepository(repositoryName);
-    }
+    // ECRリポジトリは常に新規作成（CloudFormationリソースとして管理するため）
+    // 既存リポジトリがある場合、CDK deployは自動的に既存を使用する
+    console.log(`🏗️ Creating ECR repository as CloudFormation resource: ${repositoryName}`);
+    return this.createNewRepository(repositoryName);
   }
 
 
