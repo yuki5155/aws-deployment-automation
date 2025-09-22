@@ -16,11 +16,6 @@ on:
           - dev
           - stg
           - prod
-      image_tag:
-        description: 'Custom image tag (default: sha + latest)'
-        required: false
-        type: string
-        default: ''
       run_tests:
         description: 'Run tests before building'
         required: false
@@ -156,12 +151,8 @@ jobs:
           ECR_REPOSITORY="${{ steps.get-repository.outputs.repository-name }}"
           ECR_REGISTRY="${{ steps.login-ecr.outputs.registry }}"
           
-          # イメージタグの決定
-          if [ -n "${{ github.event.inputs.image_tag }}" ]; then
-            IMAGE_TAG="${{ github.event.inputs.image_tag }}"
-          else
-            IMAGE_TAG="${{ github.sha }}"
-          fi
+          # イメージタグはSHA固定（初回セットアップ用）
+          IMAGE_TAG="${{ github.sha }}"
           
           echo "=== Building Docker image ==="
           echo "Repository: $ECR_REPOSITORY"
