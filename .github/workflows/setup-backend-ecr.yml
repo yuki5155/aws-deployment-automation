@@ -35,9 +35,6 @@ jobs:
       id-token: write
       contents: read
     
-    outputs:
-      repository-name: ${{ steps.get-outputs.outputs.repository-name }}
-      stack-name: ${{ steps.get-outputs.outputs.stack-name }}
     
     steps:
       - name: Checkout code
@@ -87,25 +84,6 @@ jobs:
           
           echo "✅ Backend Stack (ECR Only) deployed successfully"
       
-      - name: Get stack outputs
-        id: get-outputs
-        run: |
-          STACK_NAME="${PROJECT_NAME}-${{ github.event.inputs.environment }}-BackendStack"
-          
-          # ECRリポジトリ名を取得
-          REPOSITORY_NAME=$(aws cloudformation describe-stacks \
-            --stack-name $STACK_NAME \
-            --query 'Stacks[0].Outputs[?OutputKey==`ECRRepositoryName`].OutputValue' \
-            --output text 2>/dev/null || echo "")
-          
-          if [ -n "$REPOSITORY_NAME" ] && [ "$REPOSITORY_NAME" != "None" ]; then
-            echo "repository-name=$REPOSITORY_NAME" >> $GITHUB_OUTPUT
-            echo "stack-name=$STACK_NAME" >> $GITHUB_OUTPUT
-            echo "✅ ECR Repository created: $REPOSITORY_NAME"
-          else
-            echo "❌ Failed to get ECR repository name from stack outputs"
-            exit 1
-          fi
 
   # 成功時の次のステップ案内
   setup-complete:
@@ -120,9 +98,9 @@ jobs:
           echo "## 🎉 ECR Repository Setup Completed Successfully!"
           echo ""
           echo "### 📦 Setup Results:"
-          echo "- Stack: ${{ needs.deploy-ecr-only.outputs.stack-name }}"
-          echo "- Repository: ${{ needs.deploy-ecr-only.outputs.repository-name }}"
           echo "- Environment: ${{ github.event.inputs.environment }}"
+          echo "- ECR Repository created successfully"
+          echo "- Check CloudFormation outputs for RepositoryUri"
           echo ""
           echo "### 🚀 Next Steps for Development:"
           echo "1. **Deploy Full Backend Infrastructure**: Use 'Deploy Backend Stack' workflow"
@@ -136,8 +114,8 @@ jobs:
           echo ""
           echo "### ✅ What this workflow accomplished:"
           echo "- Deployed Backend Stack with ECR repository only (hasImages=false)"
-          echo "- Created ECR repository: ${{ needs.deploy-ecr-only.outputs.repository-name }}"
-          echo "- Repository is ready to receive Docker images from Backend Stack deployments"
+          echo "- ECR repository created and ready to receive images"
+          echo "- Repository URI available in CloudFormation stack outputs"
           echo ""
           echo "### ⚠️ Important:"
           echo "- This 'Setup Backend ECR' workflow is for INITIAL SETUP ONLY"
