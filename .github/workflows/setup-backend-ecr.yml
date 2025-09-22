@@ -1,8 +1,8 @@
-# ECRイメージビルド専用ワークフロー
-# バックエンドアプリケーションのDockerイメージをビルドしてECRにプッシュします
-# ECSデプロイは別のワークフロー（deploy-backend.yml）で実行してください
+# 初回セットアップ専用ワークフロー
+# ECRリポジトリ作成後の初回イメージビルドとプッシュを行います
+# 通常の開発では「Deploy Backend Stack」ワークフローを使用してください
 
-name: Build Backend Image
+name: Setup Backend ECR
 
 on:
   workflow_dispatch:
@@ -183,7 +183,7 @@ jobs:
 
   # 成功時の次のステップ案内
   next-steps:
-    name: Deployment Instructions
+    name: Setup Complete
     runs-on: ubuntu-latest
     needs: [build-and-push]
     if: success()
@@ -191,24 +191,24 @@ jobs:
     steps:
       - name: Show next steps
         run: |
-          echo "## 🎉 Image Build Completed Successfully!"
+          echo "## 🎉 Initial ECR Setup Completed Successfully!"
           echo ""
-          echo "### 📦 Built Image:"
+          echo "### 📦 Setup Results:"
           echo "- Repository: ${{ needs.build-and-push.outputs.repository-name }}"
-          echo "- Image URI: ${{ needs.build-and-push.outputs.image-uri }}"
+          echo "- Initial Image: ${{ needs.build-and-push.outputs.image-uri }}"
           echo "- Environment: ${{ needs.build-and-push.outputs.environment }}"
           echo ""
-          echo "### 🚀 Next Steps:"
-          echo "1. **Deploy to ECS**: Run the 'Deploy Backend Stack' workflow"
+          echo "### 🚀 Next Steps for Development:"
+          echo "1. **Normal Development**: Use 'Deploy Backend Stack' workflow"
+          echo "   - This workflow handles both image building AND deployment"
           echo "   - Environment: ${{ needs.build-and-push.outputs.environment }}"
           echo "   - Action: deploy"
-          echo "   - The deployment will automatically use the latest image"
           echo ""
-          echo "2. **Or Update Existing Service**: Use update_only mode"
-          echo "   - This will update the running ECS service with the new image"
-          echo "   - Faster than full deployment (skips infrastructure changes)"
+          echo "2. **Quick Updates**: Use 'Deploy Backend Stack' with update_only=true"
+          echo "   - Builds new image and updates ECS service only"
+          echo "   - Faster than full infrastructure deployment"
           echo ""
-          echo "### 💡 Tips:"
-          echo "- Images are tagged with both commit SHA and 'latest'"
-          echo "- ECS deployments will use the 'latest' tag by default"
-          echo "- Check the 'Deploy Backend Stack' workflow for deployment options"
+          echo "### ⚠️ Important:"
+          echo "- This 'Setup Backend ECR' workflow is for INITIAL SETUP ONLY"
+          echo "- For regular development, always use 'Deploy Backend Stack'"
+          echo "- The main workflow handles both building and deployment automatically"
