@@ -94,7 +94,14 @@ export class BackendStack extends cdk.Stack {
         description: 'Quick start command (run from project root)',
       });
 
-      // ECRのみの場合はここで終了
+      // ECRのみの場合は基本リソースのみ作成
+      // CloudWatchログループを作成（スタックがスキップされないため）
+      const logGroup = new logs.LogGroup(this, 'BackendLogGroup', {
+        logGroupName: createLogGroupName(this.projectName, environment),
+        retention: logs.RetentionDays.ONE_WEEK,
+        removalPolicy: cdk.RemovalPolicy.DESTROY,
+      });
+      
       return;
     }
 
@@ -371,10 +378,18 @@ export class BackendStack extends cdk.Stack {
     try {
       const existingRepository = ecr.Repository.fromRepositoryName(this, 'ExistingRepository', repositoryName);
       console.log(`✅ Using existing ECR repository: ${repositoryName}`);
+      
+      // repositoryExistsコンテキストを設定
+      this.node.setContext('repositoryExists', 'true');
+      
       return { repository: existingRepository, isNewRepository: false };
     } catch {
       // 存在しない場合は新規作成
       console.log(`🆕 Creating new ECR repository: ${repositoryName}`);
+      
+      // repositoryExistsコンテキストを設定
+      this.node.setContext('repositoryExists', 'false');
+      
       return this.createNewRepository(repositoryName);
     }
   }
