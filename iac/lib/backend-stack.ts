@@ -135,7 +135,7 @@ export class BackendStack extends cdk.Stack {
       description: 'Task role for backend ECS service',
     });
 
-    // Secret Manager読み取り権限を追加
+    // Secret Manager読み取り権限を追加（RDS自動生成シークレット用）
     taskRole.addToPolicy(new iam.PolicyStatement({
       effect: iam.Effect.ALLOW,
       actions: [
@@ -143,7 +143,12 @@ export class BackendStack extends cdk.Stack {
         'secretsmanager:DescribeSecret'
       ],
       resources: [
-        `arn:aws:secretsmanager:${this.region}:${this.account}:secret:${this.projectName}-${environment}-*`
+        // RDS自動生成シークレット（通常のパターン）
+        `arn:aws:secretsmanager:${this.region}:${this.account}:secret:rds-db-credentials/*`,
+        // プロジェクト固有のシークレット
+        `arn:aws:secretsmanager:${this.region}:${this.account}:secret:${this.projectName}-${environment}-*`,
+        // CDKが生成するシークレット（より広範なパターン）
+        `arn:aws:secretsmanager:${this.region}:${this.account}:secret:${this.projectName}*`,
       ],
     }));
 
@@ -273,11 +278,9 @@ export class BackendStack extends cdk.Stack {
       taskDefinition: taskDefinition,
       serviceName: createEcsServiceName(this.projectName, environment),
       desiredCount: finalDesiredCount,
-      assignPublicIp: environment === 'dev', // 開発環境のみパブリックIP割り当て（コスト削減）
+      assignPublicIp: true, // 一時的にすべての環境でパブリックIP割り当て
       vpcSubnets: {
-        subnetType: environment === 'dev' 
-          ? ec2.SubnetType.PUBLIC 
-          : ec2.SubnetType.PRIVATE_WITH_EGRESS,
+        subnetType: ec2.SubnetType.PUBLIC, // 一時的にすべての環境でパブリックサブネット使用
       },
       enableExecuteCommand: true,
       minHealthyPercent: 0,

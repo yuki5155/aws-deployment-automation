@@ -37,6 +37,9 @@ export class NetworkStack extends cdk.Stack {
     cdk.Tags.of(this.vpc).add('Environment', environment);
     cdk.Tags.of(this.vpc).add('Project', projectName);
 
+    // VPCエンドポイントの作成（Secrets Manager用）
+    this.createVpcEndpoints();
+
     // 出力
     new cdk.CfnOutput(this, 'VpcId', {
       value: this.vpc.vpcId,
@@ -125,5 +128,33 @@ export class NetworkStack extends cdk.Stack {
       default:
         throw new Error(`Unknown cost level: ${costLevel}`);
     }
+  }
+
+  private createVpcEndpoints() {
+    // セキュリティグループを作成（VPCエンドポイント用）
+    const vpcEndpointSecurityGroup = new ec2.SecurityGroup(this, 'VpcEndpointSecurityGroup', {
+      vpc: this.vpc,
+      description: 'Security group for VPC endpoints',
+      allowAllOutbound: false,
+    });
+
+    // HTTPSトラフィックを許可（VPC CIDR範囲から）
+    vpcEndpointSecurityGroup.addIngressRule(
+      ec2.Peer.ipv4(this.vpc.vpcCidrBlock),
+      ec2.Port.tcp(443),
+      'Allow HTTPS traffic from VPC'
+    );
+
+    // Secrets Manager VPCエンドポイントを作成
+    this.vpc.addInterfaceEndpoint('SecretsManagerEndpoint', {
+      service: ec2.InterfaceVpcEndpointAwsService.SECRETS_MANAGER,
+      subnets: {
+        subnetType: ec2.SubnetType.PRIVATE_WITH_EGRESS,
+      },
+      securityGroups: [vpcEndpointSecurityGroup],
+      privateDnsEnabled: true,
+    });
+
+    console.log('✅ VPC Endpoints created for Secrets Manager');
   }
 } 
