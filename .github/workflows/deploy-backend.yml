@@ -281,13 +281,25 @@ jobs:
             fi
           fi
       
+      - name: Check if ECR repository exists
+        id: check-ecr-repo
+        run: |
+          ECR_REPOSITORY="${PROJECT_NAME}-${{ steps.set-env.outputs.environment }}-backend"
+          if aws ecr describe-repositories --repository-names $ECR_REPOSITORY >/dev/null 2>&1; then
+            echo "repository-exists=true" >> $GITHUB_OUTPUT
+            echo "✅ ECR repository exists: $ECR_REPOSITORY"
+          else
+            echo "repository-exists=false" >> $GITHUB_OUTPUT
+            echo "❌ ECR repository does not exist: $ECR_REPOSITORY"
+          fi
+      
       - name: Login to Amazon ECR
-        if: steps.check-stack.outputs.stack-exists == 'true' && steps.get-repository.outputs.repository-exists == 'true'
+        if: steps.check-ecr-repo.outputs.repository-exists == 'true'
         id: login-ecr
         uses: aws-actions/amazon-ecr-login@v2
       
       - name: Build and push image
-        if: steps.check-stack.outputs.stack-exists == 'true' && steps.get-repository.outputs.repository-exists == 'true'
+        if: steps.check-ecr-repo.outputs.repository-exists == 'true'
         id: build-image
         run: |
           cd backend
