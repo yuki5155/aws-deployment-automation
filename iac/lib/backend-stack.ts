@@ -522,16 +522,27 @@ export class BackendStack extends cdk.Stack {
     const dbStackName = databaseStackName || `${this.projectName}-${environment}-DatabaseStack`;
     
     try {
-      // データベースStackからエクスポートされた値を取得
+      // 基本情報はExport/Importで取得
       const clusterEndpoint = cdk.Fn.importValue(`${dbStackName}-ClusterEndpoint`);
       const clusterPort = cdk.Fn.importValue(`${dbStackName}-ClusterPort`);
       const databaseName = cdk.Fn.importValue(`${dbStackName}-DatabaseName`);
-      const secretArn = cdk.Fn.importValue(`${dbStackName}-SecretArn`);
       
-      // Secret Managerからシークレットを取得
-      const databaseSecret = secretsmanager.Secret.fromSecretCompleteArn(this, 'DatabaseSecret', secretArn);
+      // シークレットARNをパターンマッチングで動的検索（最も柔軟で確実）
+      const databaseSecret = secretsmanager.Secret.fromSecretPartialArn(
+        this, 
+        'DatabaseSecret',
+        cdk.Fn.sub(
+          'arn:aws:secretsmanager:${region}:${account}:secret:rds-db-credentials/${clusterName}-',
+          {
+            region: this.region,
+            account: this.account,
+            clusterName: `${this.projectName}-${environment}-db-cluster`,
+          }
+        )
+      );
       
       console.log(`✅ Database configuration imported from Aurora Serverless stack: ${dbStackName}`);
+      console.log(`✅ Using dynamic secret lookup for cluster: ${this.projectName}-${environment}-db-cluster`);
       
       return {
         environmentVariables: {

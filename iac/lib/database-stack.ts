@@ -117,17 +117,6 @@ export class DatabaseStack extends cdk.Stack {
       exportName: `${this.stackName}-ClusterPort`,
     });
 
-    new cdk.CfnOutput(this, 'SecretArn', {
-      value: this.secret.secretArn,
-      description: 'Database credentials secret ARN',
-      exportName: `${this.stackName}-SecretArn`,
-    });
-
-    new cdk.CfnOutput(this, 'SecretName', {
-      value: this.secret.secretName,
-      description: 'Database credentials secret name',
-      exportName: `${this.stackName}-SecretName`,
-    });
 
     new cdk.CfnOutput(this, 'DatabaseName', {
       value: 'maindb',
