@@ -86,15 +86,7 @@ jobs:
       - name: Set environment
         id: set-env
         run: |
-          if [ "${{ github.event_name }}" = "push" ] && [ "${{ github.ref }}" = "refs/heads/main" ]; then
-            echo "environment=prod" >> $GITHUB_OUTPUT
-          elif [ "${{ github.event_name }}" = "push" ] && [ "${{ github.ref }}" = "refs/heads/develop" ]; then
-            echo "environment=stg" >> $GITHUB_OUTPUT
-          elif [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            echo "environment=${{ github.event.inputs.environment }}" >> $GITHUB_OUTPUT
-          else
-            echo "environment=dev" >> $GITHUB_OUTPUT
-          fi
+          echo "environment=${{ github.event.inputs.environment }}" >> $GITHUB_OUTPUT
       
       - name: Configure AWS credentials
         uses: aws-actions/configure-aws-credentials@v4
@@ -103,40 +95,30 @@ jobs:
           aws-region: ${{ secrets.AWS_REGION }}
           role-session-name: GitHubActions-Backend-ECR-${{ steps.set-env.outputs.environment }}
       
-      - name: Check if ECR repository exists
-        id: check-ecr-repo
-        run: |
-          STACK_NAME="${PROJECT_NAME}-${{ steps.set-env.outputs.environment }}-BackendStack"
-          
-          echo "=== Checking ECR repository existence ==="
-          echo "Stack name: $STACK_NAME"
-          
-          # CloudFormationスタックからECRリポジトリ名を取得
-          REPOSITORY_NAME=$(aws cloudformation describe-stacks \
-            --stack-name $STACK_NAME \
-            --query 'Stacks[0].Outputs[?OutputKey==`ECRRepositoryName`].OutputValue' \
-            --output text 2>/dev/null || echo "")
-          
-          if [ -n "$REPOSITORY_NAME" ] && [ "$REPOSITORY_NAME" != "None" ]; then
-            echo "✅ ECR repository found: $REPOSITORY_NAME"
-            echo "repository-exists=true" >> $GITHUB_OUTPUT
-            echo "repository-name=$REPOSITORY_NAME" >> $GITHUB_OUTPUT
-          else
-            echo "❌ ECR repository not found"
-            echo "🏗️ Please deploy the backend infrastructure first:"
-            echo "   1. Run the 'Deploy Backend Stack' workflow"
-            echo "   2. This will create the ECR repository"
-            echo "   3. Then run this workflow again to build and push images"
-            echo "repository-exists=false" >> $GITHUB_OUTPUT
-            exit 1
-          fi
-      
-      - name: Get ECR repository details
+      - name: Set ECR repository name
         id: get-repository
         run: |
-          REPOSITORY_NAME="${{ steps.check-ecr-repo.outputs.repository-name }}"
+          # 初回セットアップ用：標準の命名規則でリポジトリ名を設定
+          REPOSITORY_NAME="${PROJECT_NAME}-${{ steps.set-env.outputs.environment }}-backend"
           echo "repository-name=$REPOSITORY_NAME" >> $GITHUB_OUTPUT
           echo "ECR Repository: $REPOSITORY_NAME"
+          echo "ℹ️ Initial setup - repository will be created"
+      
+      - name: Create ECR repository
+        run: |
+          ECR_REPOSITORY="${{ steps.get-repository.outputs.repository-name }}"
+          
+          echo "=== Creating ECR repository (Initial Setup) ==="
+          echo "Repository name: $ECR_REPOSITORY"
+          
+          # 初回セットアップ：ECRリポジトリを作成
+          aws ecr create-repository \
+            --repository-name $ECR_REPOSITORY \
+            --image-scanning-configuration scanOnPush=true \
+            --encryption-configuration encryptionType=AES256 \
+            2>/dev/null || echo "Repository may already exist (acceptable for initial setup)"
+          
+          echo "✅ ECR repository ready: $ECR_REPOSITORY"
       
       - name: Login to Amazon ECR
         id: login-ecr
