@@ -1,0 +1,214 @@
+# ECRイメージビルド専用ワークフロー
+# バックエンドアプリケーションのDockerイメージをビルドしてECRにプッシュします
+# ECSデプロイは別のワークフロー（deploy-backend.yml）で実行してください
+
+name: Build Backend Image
+
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: 'Environment to build for'
+        required: true
+        default: 'dev'
+        type: choice
+        options:
+          - dev
+          - stg
+          - prod
+      image_tag:
+        description: 'Custom image tag (default: sha + latest)'
+        required: false
+        type: string
+        default: ''
+      run_tests:
+        description: 'Run tests before building'
+        required: false
+        type: boolean
+        default: true
+  # Push triggers disabled - ECR build is for one-time use only
+  # Use manual workflow dispatch to avoid conflicts with ECS deployments
+
+env:
+  AWS_REGION: ${{ secrets.AWS_REGION }}
+  PROJECT_NAME: ${{ secrets.PROJECT_NAME }}
+
+jobs:
+  # アプリケーションのテスト
+  test-app:
+    runs-on: ubuntu-latest
+    if: github.event.inputs.run_tests != 'false'
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+      
+      - name: Setup Python
+        uses: actions/setup-python@v4
+        with:
+          python-version: '3.13'
+          cache: 'pip'
+          cache-dependency-path: 'backend/requirements.txt'
+      
+      - name: Install Python dependencies
+        run: |
+          cd backend
+          pip install -r requirements.txt
+      
+      - name: Test application
+        run: |
+          export PYTHONPATH=${{ github.workspace }}/backend:$PYTHONPATH
+          cd backend
+          python -c "
+          try:
+              from app.main import app
+              print('✅ Application imports successfully')
+          except Exception as e:
+              print(f'❌ Import failed: {e}')
+              exit(1)
+          "
+
+  # ECRリポジトリの作成とイメージビルド
+  build-and-push:
+    name: Build & Push to ECR
+    runs-on: ubuntu-latest
+    needs: [test-app]
+    if: always() && (needs.test-app.result == 'success' || needs.test-app.result == 'skipped')
+    
+    permissions:
+      id-token: write
+      contents: read
+    
+    outputs:
+      image-uri: ${{ steps.build-image.outputs.image-uri }}
+      repository-name: ${{ steps.get-repository.outputs.repository-name }}
+      environment: ${{ steps.set-env.outputs.environment }}
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+      
+      - name: Set environment
+        id: set-env
+        run: |
+          if [ "${{ github.event_name }}" = "push" ] && [ "${{ github.ref }}" = "refs/heads/main" ]; then
+            echo "environment=prod" >> $GITHUB_OUTPUT
+          elif [ "${{ github.event_name }}" = "push" ] && [ "${{ github.ref }}" = "refs/heads/develop" ]; then
+            echo "environment=stg" >> $GITHUB_OUTPUT
+          elif [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "environment=${{ github.event.inputs.environment }}" >> $GITHUB_OUTPUT
+          else
+            echo "environment=dev" >> $GITHUB_OUTPUT
+          fi
+      
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_TO_ASSUME }}
+          aws-region: ${{ secrets.AWS_REGION }}
+          role-session-name: GitHubActions-Backend-ECR-${{ steps.set-env.outputs.environment }}
+      
+      - name: Check if ECR repository exists
+        id: check-ecr-repo
+        run: |
+          STACK_NAME="${PROJECT_NAME}-${{ steps.set-env.outputs.environment }}-BackendStack"
+          
+          echo "=== Checking ECR repository existence ==="
+          echo "Stack name: $STACK_NAME"
+          
+          # CloudFormationスタックからECRリポジトリ名を取得
+          REPOSITORY_NAME=$(aws cloudformation describe-stacks \
+            --stack-name $STACK_NAME \
+            --query 'Stacks[0].Outputs[?OutputKey==`ECRRepositoryName`].OutputValue' \
+            --output text 2>/dev/null || echo "")
+          
+          if [ -n "$REPOSITORY_NAME" ] && [ "$REPOSITORY_NAME" != "None" ]; then
+            echo "✅ ECR repository found: $REPOSITORY_NAME"
+            echo "repository-exists=true" >> $GITHUB_OUTPUT
+            echo "repository-name=$REPOSITORY_NAME" >> $GITHUB_OUTPUT
+          else
+            echo "❌ ECR repository not found"
+            echo "🏗️ Please deploy the backend infrastructure first:"
+            echo "   1. Run the 'Deploy Backend Stack' workflow"
+            echo "   2. This will create the ECR repository"
+            echo "   3. Then run this workflow again to build and push images"
+            echo "repository-exists=false" >> $GITHUB_OUTPUT
+            exit 1
+          fi
+      
+      - name: Get ECR repository details
+        id: get-repository
+        run: |
+          REPOSITORY_NAME="${{ steps.check-ecr-repo.outputs.repository-name }}"
+          echo "repository-name=$REPOSITORY_NAME" >> $GITHUB_OUTPUT
+          echo "ECR Repository: $REPOSITORY_NAME"
+      
+      - name: Login to Amazon ECR
+        id: login-ecr
+        uses: aws-actions/amazon-ecr-login@v2
+      
+      - name: Build and push image
+        id: build-image
+        run: |
+          cd backend
+          
+          # ECRリポジトリ情報
+          ECR_REPOSITORY="${{ steps.get-repository.outputs.repository-name }}"
+          ECR_REGISTRY="${{ steps.login-ecr.outputs.registry }}"
+          
+          # イメージタグの決定
+          if [ -n "${{ github.event.inputs.image_tag }}" ]; then
+            IMAGE_TAG="${{ github.event.inputs.image_tag }}"
+          else
+            IMAGE_TAG="${{ github.sha }}"
+          fi
+          
+          echo "=== Building Docker image ==="
+          echo "Repository: $ECR_REPOSITORY"
+          echo "Registry: $ECR_REGISTRY"
+          echo "Image Tag: $IMAGE_TAG"
+          
+          # Docker イメージをビルド
+          docker build -f dockers/Dockerfile.prod -t $ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG .
+          docker tag $ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG $ECR_REGISTRY/$ECR_REPOSITORY:latest
+          
+          echo "=== Pushing to ECR ==="
+          docker push $ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG
+          docker push $ECR_REGISTRY/$ECR_REPOSITORY:latest
+          
+          echo "image-uri=$ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG" >> $GITHUB_OUTPUT
+          echo "=== Image pushed successfully ==="
+          echo "Image URI: $ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG"
+          echo "Latest URI: $ECR_REGISTRY/$ECR_REPOSITORY:latest"
+
+  # 成功時の次のステップ案内
+  next-steps:
+    name: Deployment Instructions
+    runs-on: ubuntu-latest
+    needs: [build-and-push]
+    if: success()
+    
+    steps:
+      - name: Show next steps
+        run: |
+          echo "## 🎉 Image Build Completed Successfully!"
+          echo ""
+          echo "### 📦 Built Image:"
+          echo "- Repository: ${{ needs.build-and-push.outputs.repository-name }}"
+          echo "- Image URI: ${{ needs.build-and-push.outputs.image-uri }}"
+          echo "- Environment: ${{ needs.build-and-push.outputs.environment }}"
+          echo ""
+          echo "### 🚀 Next Steps:"
+          echo "1. **Deploy to ECS**: Run the 'Deploy Backend Stack' workflow"
+          echo "   - Environment: ${{ needs.build-and-push.outputs.environment }}"
+          echo "   - Action: deploy"
+          echo "   - The deployment will automatically use the latest image"
+          echo ""
+          echo "2. **Or Update Existing Service**: Use update_only mode"
+          echo "   - This will update the running ECS service with the new image"
+          echo "   - Faster than full deployment (skips infrastructure changes)"
+          echo ""
+          echo "### 💡 Tips:"
+          echo "- Images are tagged with both commit SHA and 'latest'"
+          echo "- ECS deployments will use the 'latest' tag by default"
+          echo "- Check the 'Deploy Backend Stack' workflow for deployment options"
