@@ -149,6 +149,32 @@ export class BackendStack extends cdk.Stack {
         `arn:aws:secretsmanager:${this.region}:${this.account}:secret:${this.projectName}-${environment}-*`,
         // CDKが生成するシークレット（より広範なパターン）
         `arn:aws:secretsmanager:${this.region}:${this.account}:secret:${this.projectName}*`,
+        // 実際のシークレットARNパターンも追加
+        `arn:aws:secretsmanager:${this.region}:${this.account}:secret:*DatabaseStack*`,
+      ],
+    }));
+
+    // ECSタスク実行ロールを作成（Secrets Manager用）
+    const executionRole = new iam.Role(this, 'BackendExecutionRole', {
+      assumedBy: new iam.ServicePrincipal('ecs-tasks.amazonaws.com'),
+      description: 'Execution role for backend ECS tasks (for secrets and ECR access)',
+    });
+
+    // 基本的なECSタスク実行権限
+    executionRole.addManagedPolicy(
+      iam.ManagedPolicy.fromAwsManagedPolicyName('service-role/AmazonECSTaskExecutionRolePolicy')
+    );
+
+    // Secrets Manager読み取り権限（タスク実行ロール用）
+    executionRole.addToPolicy(new iam.PolicyStatement({
+      effect: iam.Effect.ALLOW,
+      actions: [
+        'secretsmanager:GetSecretValue',
+        'secretsmanager:DescribeSecret'
+      ],
+      resources: [
+        // すべてのシークレットへのアクセス（タスク実行時に必要）
+        `arn:aws:secretsmanager:${this.region}:${this.account}:secret:*`,
       ],
     }));
 
@@ -158,6 +184,7 @@ export class BackendStack extends cdk.Stack {
       cpu: cpu,
       memoryLimitMiB: memory,
       taskRole: taskRole,
+      executionRole: executionRole,
     });
 
     // マイグレーション専用タスク定義を作成
@@ -166,6 +193,7 @@ export class BackendStack extends cdk.Stack {
       cpu: 256, // Minimal resources for migration
       memoryLimitMiB: 512,
       taskRole: taskRole,
+      executionRole: executionRole,
     });
 
     // データベース情報を取得（データベーススタックがデプロイされている場合）
