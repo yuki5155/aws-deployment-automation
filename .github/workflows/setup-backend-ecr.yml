@@ -1,5 +1,5 @@
 # 初回セットアップ専用ワークフロー
-# ECRリポジトリを作成します
+# BackendStackをECRリポジトリのみ作成モードでデプロイします
 # 通常の開発では「Deploy Backend Stack」ワークフローを使用してください
 
 name: Setup Backend ECR
@@ -21,23 +21,35 @@ on:
 
 env:
   AWS_REGION: ${{ secrets.AWS_REGION }}
+  ROOT_DOMAIN: ${{ secrets.ROOT_DOMAIN }}
   PROJECT_NAME: ${{ secrets.PROJECT_NAME }}
 
 jobs:
-  # ECRリポジトリ作成
-  create-repository:
-    name: Create ECR Repository
+  # BackendStackをECRリポジトリのみ作成モードでデプロイ
+  deploy-ecr-only:
+    name: Deploy Backend Stack (ECR Only)
     runs-on: ubuntu-latest
+    environment: ${{ github.event.inputs.environment == 'prod' && 'production' || 'staging' }}
     
     permissions:
       id-token: write
       contents: read
     
     outputs:
-      repository-name: ${{ steps.create-repo.outputs.repository-name }}
-      environment: ${{ github.event.inputs.environment }}
+      repository-name: ${{ steps.get-outputs.outputs.repository-name }}
+      stack-name: ${{ steps.get-outputs.outputs.stack-name }}
     
     steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+      
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '18'
+          cache: 'npm'
+          cache-dependency-path: 'iac/package-lock.json'
+      
       - name: Configure AWS credentials
         uses: aws-actions/configure-aws-credentials@v4
         with:
@@ -45,29 +57,61 @@ jobs:
           aws-region: ${{ secrets.AWS_REGION }}
           role-session-name: GitHubActions-Backend-ECR-Setup-${{ github.event.inputs.environment }}
       
-      - name: Create ECR repository
-        id: create-repo
+      - name: Install dependencies
         run: |
-          REPOSITORY_NAME="${PROJECT_NAME}-${{ github.event.inputs.environment }}-backend"
+          cd iac
+          npm ci
+      
+      - name: CDK Bootstrap (if needed)
+        run: |
+          cd iac
+          echo "=== Checking CDK Bootstrap ==="
+          if ! aws cloudformation describe-stacks --stack-name CDKToolkit >/dev/null 2>&1; then
+            echo "🚀 Bootstrapping CDK..."
+            npx cdk bootstrap aws://$(aws sts get-caller-identity --query Account --output text)/${{ secrets.AWS_REGION }}
+          else
+            echo "✅ CDK already bootstrapped"
+          fi
+      
+      - name: Deploy Backend Stack (ECR Only)
+        run: |
+          cd iac
+          echo "=== Deploying Backend Stack (ECR Repository Only) ==="
           
-          echo "=== Creating ECR repository (Initial Setup) ==="
-          echo "Repository name: $REPOSITORY_NAME"
+          CONTEXTS="--context environment=${{ github.event.inputs.environment }} --context costLevel=standard --context rootDomain=${{ secrets.ROOT_DOMAIN }} --context containerPort=8000 --context hasImages=false"
           
-          # ECRリポジトリを作成
-          aws ecr create-repository \
-            --repository-name $REPOSITORY_NAME \
-            --image-scanning-configuration scanOnPush=true \
-            --encryption-configuration encryptionType=AES256 \
-            2>/dev/null || echo "ℹ️ Repository may already exist (continuing)"
+          echo "Context parameters: $CONTEXTS"
+          echo "🏗️ ECR-only mode: Will create ECR repository but skip ECS services"
           
-          echo "repository-name=$REPOSITORY_NAME" >> $GITHUB_OUTPUT
-          echo "✅ ECR repository ready: $REPOSITORY_NAME"
+          npx cdk deploy --app "npx ts-node bin/backend.ts" $CONTEXTS --require-approval never
+          
+          echo "✅ Backend Stack (ECR Only) deployed successfully"
+      
+      - name: Get stack outputs
+        id: get-outputs
+        run: |
+          STACK_NAME="${PROJECT_NAME}-${{ github.event.inputs.environment }}-BackendStack"
+          
+          # ECRリポジトリ名を取得
+          REPOSITORY_NAME=$(aws cloudformation describe-stacks \
+            --stack-name $STACK_NAME \
+            --query 'Stacks[0].Outputs[?OutputKey==`ECRRepositoryName`].OutputValue' \
+            --output text 2>/dev/null || echo "")
+          
+          if [ -n "$REPOSITORY_NAME" ] && [ "$REPOSITORY_NAME" != "None" ]; then
+            echo "repository-name=$REPOSITORY_NAME" >> $GITHUB_OUTPUT
+            echo "stack-name=$STACK_NAME" >> $GITHUB_OUTPUT
+            echo "✅ ECR Repository created: $REPOSITORY_NAME"
+          else
+            echo "❌ Failed to get ECR repository name from stack outputs"
+            exit 1
+          fi
 
   # 成功時の次のステップ案内
   setup-complete:
     name: Setup Complete
     runs-on: ubuntu-latest
-    needs: [create-repository]
+    needs: [deploy-ecr-only]
     if: success()
     
     steps:
@@ -76,12 +120,13 @@ jobs:
           echo "## 🎉 ECR Repository Setup Completed Successfully!"
           echo ""
           echo "### 📦 Setup Results:"
-          echo "- Repository: ${{ needs.create-repository.outputs.repository-name }}"
-          echo "- Environment: ${{ needs.create-repository.outputs.environment }}"
+          echo "- Stack: ${{ needs.deploy-ecr-only.outputs.stack-name }}"
+          echo "- Repository: ${{ needs.deploy-ecr-only.outputs.repository-name }}"
+          echo "- Environment: ${{ github.event.inputs.environment }}"
           echo ""
           echo "### 🚀 Next Steps for Development:"
-          echo "1. **Deploy Backend Infrastructure**: Use 'Deploy Backend Stack' workflow"
-          echo "   - Environment: ${{ needs.create-repository.outputs.environment }}"
+          echo "1. **Deploy Full Backend Infrastructure**: Use 'Deploy Backend Stack' workflow"
+          echo "   - Environment: ${{ github.event.inputs.environment }}"
           echo "   - Action: deploy"
           echo "   - This will build image, push to ECR, and create ECS infrastructure"
           echo ""
@@ -90,10 +135,11 @@ jobs:
           echo "   - update_only=true for service updates only"
           echo ""
           echo "### ✅ What this workflow accomplished:"
-          echo "- Created ECR repository: ${{ needs.create-repository.outputs.repository-name }}"
-          echo "- Repository is ready to receive Docker images"
+          echo "- Deployed Backend Stack with ECR repository only (hasImages=false)"
+          echo "- Created ECR repository: ${{ needs.deploy-ecr-only.outputs.repository-name }}"
+          echo "- Repository is ready to receive Docker images from Backend Stack deployments"
           echo ""
           echo "### ⚠️ Important:"
           echo "- This 'Setup Backend ECR' workflow is for INITIAL SETUP ONLY"
-          echo "- Run it ONCE per environment to create the ECR repository"
-          echo "- All image building and deployments use 'Deploy Backend Stack'"
+          echo "- Run it ONCE per environment to create the ECR repository via CDK"
+          echo "- All image building and full deployments use 'Deploy Backend Stack'"
