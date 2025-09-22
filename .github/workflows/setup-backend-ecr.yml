@@ -1,5 +1,5 @@
 # 初回セットアップ専用ワークフロー
-# ECRリポジトリ作成後の初回イメージビルドとプッシュを行います
+# ECRリポジトリを作成します
 # 通常の開発では「Deploy Backend Stack」ワークフローを使用してください
 
 name: Setup Backend ECR
@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
     inputs:
       environment:
-        description: 'Environment to build for'
+        description: 'Environment to setup ECR for'
         required: true
         default: 'dev'
         type: choice
@@ -16,12 +16,7 @@ on:
           - dev
           - stg
           - prod
-      run_tests:
-        description: 'Run tests before building'
-        required: false
-        type: boolean
-        default: true
-  # Push triggers disabled - ECR build is for one-time use only
+  # Push triggers disabled - ECR setup is for one-time use only
   # Use manual workflow dispatch to avoid conflicts with ECS deployments
 
 env:
@@ -29,159 +24,76 @@ env:
   PROJECT_NAME: ${{ secrets.PROJECT_NAME }}
 
 jobs:
-  # アプリケーションのテスト
-  test-app:
+  # ECRリポジトリ作成
+  create-repository:
+    name: Create ECR Repository
     runs-on: ubuntu-latest
-    if: github.event.inputs.run_tests != 'false'
-    
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
-      
-      - name: Setup Python
-        uses: actions/setup-python@v4
-        with:
-          python-version: '3.13'
-          cache: 'pip'
-          cache-dependency-path: 'backend/requirements.txt'
-      
-      - name: Install Python dependencies
-        run: |
-          cd backend
-          pip install -r requirements.txt
-      
-      - name: Test application
-        run: |
-          export PYTHONPATH=${{ github.workspace }}/backend:$PYTHONPATH
-          cd backend
-          python -c "
-          try:
-              from app.main import app
-              print('✅ Application imports successfully')
-          except Exception as e:
-              print(f'❌ Import failed: {e}')
-              exit(1)
-          "
-
-  # ECRリポジトリの作成とイメージビルド
-  build-and-push:
-    name: Build & Push to ECR
-    runs-on: ubuntu-latest
-    needs: [test-app]
-    if: always() && (needs.test-app.result == 'success' || needs.test-app.result == 'skipped')
     
     permissions:
       id-token: write
       contents: read
     
     outputs:
-      image-uri: ${{ steps.build-image.outputs.image-uri }}
-      repository-name: ${{ steps.get-repository.outputs.repository-name }}
-      environment: ${{ steps.set-env.outputs.environment }}
+      repository-name: ${{ steps.create-repo.outputs.repository-name }}
+      environment: ${{ github.event.inputs.environment }}
     
     steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
-      
-      - name: Set environment
-        id: set-env
-        run: |
-          echo "environment=${{ github.event.inputs.environment }}" >> $GITHUB_OUTPUT
-      
       - name: Configure AWS credentials
         uses: aws-actions/configure-aws-credentials@v4
         with:
           role-to-assume: ${{ secrets.AWS_ROLE_TO_ASSUME }}
           aws-region: ${{ secrets.AWS_REGION }}
-          role-session-name: GitHubActions-Backend-ECR-${{ steps.set-env.outputs.environment }}
-      
-      - name: Set ECR repository name
-        id: get-repository
-        run: |
-          # 初回セットアップ用：標準の命名規則でリポジトリ名を設定
-          REPOSITORY_NAME="${PROJECT_NAME}-${{ steps.set-env.outputs.environment }}-backend"
-          echo "repository-name=$REPOSITORY_NAME" >> $GITHUB_OUTPUT
-          echo "ECR Repository: $REPOSITORY_NAME"
-          echo "ℹ️ Initial setup - repository will be created"
+          role-session-name: GitHubActions-Backend-ECR-Setup-${{ github.event.inputs.environment }}
       
       - name: Create ECR repository
+        id: create-repo
         run: |
-          ECR_REPOSITORY="${{ steps.get-repository.outputs.repository-name }}"
+          REPOSITORY_NAME="${PROJECT_NAME}-${{ github.event.inputs.environment }}-backend"
           
           echo "=== Creating ECR repository (Initial Setup) ==="
-          echo "Repository name: $ECR_REPOSITORY"
+          echo "Repository name: $REPOSITORY_NAME"
           
-          # 初回セットアップ：ECRリポジトリを作成
+          # ECRリポジトリを作成
           aws ecr create-repository \
-            --repository-name $ECR_REPOSITORY \
+            --repository-name $REPOSITORY_NAME \
             --image-scanning-configuration scanOnPush=true \
             --encryption-configuration encryptionType=AES256 \
-            2>/dev/null || echo "Repository may already exist (acceptable for initial setup)"
+            2>/dev/null || echo "ℹ️ Repository may already exist (continuing)"
           
-          echo "✅ ECR repository ready: $ECR_REPOSITORY"
-      
-      - name: Login to Amazon ECR
-        id: login-ecr
-        uses: aws-actions/amazon-ecr-login@v2
-      
-      - name: Build and push image
-        id: build-image
-        run: |
-          cd backend
-          
-          # ECRリポジトリ情報
-          ECR_REPOSITORY="${{ steps.get-repository.outputs.repository-name }}"
-          ECR_REGISTRY="${{ steps.login-ecr.outputs.registry }}"
-          
-          # イメージタグはSHA固定（初回セットアップ用）
-          IMAGE_TAG="${{ github.sha }}"
-          
-          echo "=== Building Docker image ==="
-          echo "Repository: $ECR_REPOSITORY"
-          echo "Registry: $ECR_REGISTRY"
-          echo "Image Tag: $IMAGE_TAG"
-          
-          # Docker イメージをビルド
-          docker build -f dockers/Dockerfile.prod -t $ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG .
-          docker tag $ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG $ECR_REGISTRY/$ECR_REPOSITORY:latest
-          
-          echo "=== Pushing to ECR ==="
-          docker push $ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG
-          docker push $ECR_REGISTRY/$ECR_REPOSITORY:latest
-          
-          echo "image-uri=$ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG" >> $GITHUB_OUTPUT
-          echo "=== Image pushed successfully ==="
-          echo "Image URI: $ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG"
-          echo "Latest URI: $ECR_REGISTRY/$ECR_REPOSITORY:latest"
+          echo "repository-name=$REPOSITORY_NAME" >> $GITHUB_OUTPUT
+          echo "✅ ECR repository ready: $REPOSITORY_NAME"
 
   # 成功時の次のステップ案内
-  next-steps:
+  setup-complete:
     name: Setup Complete
     runs-on: ubuntu-latest
-    needs: [build-and-push]
+    needs: [create-repository]
     if: success()
     
     steps:
       - name: Show next steps
         run: |
-          echo "## 🎉 Initial ECR Setup Completed Successfully!"
+          echo "## 🎉 ECR Repository Setup Completed Successfully!"
           echo ""
           echo "### 📦 Setup Results:"
-          echo "- Repository: ${{ needs.build-and-push.outputs.repository-name }}"
-          echo "- Initial Image: ${{ needs.build-and-push.outputs.image-uri }}"
-          echo "- Environment: ${{ needs.build-and-push.outputs.environment }}"
+          echo "- Repository: ${{ needs.create-repository.outputs.repository-name }}"
+          echo "- Environment: ${{ needs.create-repository.outputs.environment }}"
           echo ""
           echo "### 🚀 Next Steps for Development:"
-          echo "1. **Normal Development**: Use 'Deploy Backend Stack' workflow"
-          echo "   - This workflow handles both image building AND deployment"
-          echo "   - Environment: ${{ needs.build-and-push.outputs.environment }}"
+          echo "1. **Deploy Backend Infrastructure**: Use 'Deploy Backend Stack' workflow"
+          echo "   - Environment: ${{ needs.create-repository.outputs.environment }}"
           echo "   - Action: deploy"
+          echo "   - This will build image, push to ECR, and create ECS infrastructure"
           echo ""
-          echo "2. **Quick Updates**: Use 'Deploy Backend Stack' with update_only=true"
-          echo "   - Builds new image and updates ECS service only"
-          echo "   - Faster than full infrastructure deployment"
+          echo "2. **Future Updates**: Use 'Deploy Backend Stack' for all updates"
+          echo "   - Handles image building, pushing, and deployment automatically"
+          echo "   - update_only=true for service updates only"
+          echo ""
+          echo "### ✅ What this workflow accomplished:"
+          echo "- Created ECR repository: ${{ needs.create-repository.outputs.repository-name }}"
+          echo "- Repository is ready to receive Docker images"
           echo ""
           echo "### ⚠️ Important:"
           echo "- This 'Setup Backend ECR' workflow is for INITIAL SETUP ONLY"
-          echo "- For regular development, always use 'Deploy Backend Stack'"
-          echo "- The main workflow handles both building and deployment automatically"
+          echo "- Run it ONCE per environment to create the ECR repository"
+          echo "- All image building and deployments use 'Deploy Backend Stack'"
