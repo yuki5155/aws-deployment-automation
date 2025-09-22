@@ -696,7 +696,7 @@ jobs:
           echo "=== Pre-destroy cleanup ==="
           CLUSTER_NAME="${PROJECT_NAME}-${{ github.event.inputs.environment }}-BackendCluster"
           SERVICE_NAME="${PROJECT_NAME}-${{ github.event.inputs.environment }}-BackendService"
-          ECR_REPOSITORY="${PROJECT_NAME}-${{ github.event.inputs.environment }}-fastapi-backend"
+          ECR_REPOSITORY="${PROJECT_NAME}-${{ github.event.inputs.environment }}-backend"
           STACK_NAME="${PROJECT_NAME}-${{ github.event.inputs.environment }}-BackendStack"
           
           # Check if stack exists
