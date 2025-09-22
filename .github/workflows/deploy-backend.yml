@@ -355,21 +355,14 @@ jobs:
           # VPCとサブネット情報を取得
           NETWORK_STACK_NAME="${PROJECT_NAME}-${ENVIRONMENT}-NetworkStack"
           
-          if [ "$ENVIRONMENT" = "dev" ]; then
-            # dev環境: パブリックサブネット
-            SUBNET_IDS=$(aws cloudformation describe-stacks \
-              --stack-name "$NETWORK_STACK_NAME" \
-              --query 'Stacks[0].Outputs[?OutputKey==`PublicSubnetIds`].OutputValue' \
-              --output text)
-            ASSIGN_PUBLIC_IP="ENABLED"
-          else
-            # prod/stg環境: プライベートサブネット
-            SUBNET_IDS=$(aws cloudformation describe-stacks \
-              --stack-name "$NETWORK_STACK_NAME" \
-              --query 'Stacks[0].Outputs[?OutputKey==`PrivateSubnetIds`].OutputValue' \
-              --output text)
-            ASSIGN_PUBLIC_IP="DISABLED"
-          fi
+          # 一時的にすべての環境でパブリックサブネットを使用（Secrets Manager接続問題の回避）
+          SUBNET_IDS=$(aws cloudformation describe-stacks \
+            --stack-name "$NETWORK_STACK_NAME" \
+            --query 'Stacks[0].Outputs[?OutputKey==`PublicSubnetIds`].OutputValue' \
+            --output text)
+          ASSIGN_PUBLIC_IP="ENABLED"
+          
+          echo "🔧 Using public subnets for all environments (temporary fix for Secrets Manager connectivity)"
           
           # カンマ区切りを配列に変換
           SUBNETS=$(echo $SUBNET_IDS | tr ',' ' ')
