@@ -1,19 +1,34 @@
 #!/bin/bash
 
-# Backend Stack デプロイスクリプト（マイグレーション付き）
-# 使用例: ./deploy-backend-with-migration.sh dev
+# Backend Stack デプロイ・管理スクリプト（マイグレーション付き）
+# 使用例: 
+#   ./deploy-backend-with-migration.sh dev deploy
+#   ./deploy-backend-with-migration.sh dev destroy
 
 set -e  # エラー時に停止
 
 # 引数チェック
 ENVIRONMENT=${1:-dev}
+ACTION=${2:-deploy}
 
 echo "========================================="
-echo "Backend Stack デプロイ（マイグレーション付き）"
+echo "Backend Stack 管理（マイグレーション付き）"
 echo "========================================="
 echo "Environment: $ENVIRONMENT"
+echo "Action: $ACTION"
 echo "Project Name: ${PROJECT_NAME:-'not set'}"
 echo "========================================="
+
+# アクション検証
+VALID_ACTIONS=("deploy" "destroy")
+if [[ ! " ${VALID_ACTIONS[@]} " =~ " ${ACTION} " ]]; then
+    echo "❌ ERROR: Invalid action: $ACTION"
+    echo "Valid actions: ${VALID_ACTIONS[*]}"
+    echo "Usage: $0 <environment> <action>"
+    echo "Example: $0 dev deploy"
+    echo "Example: $0 dev destroy"
+    exit 1
+fi
 
 # PROJECT_NAME環境変数チェック
 if [ -z "$PROJECT_NAME" ]; then
@@ -39,7 +54,52 @@ if ! command -v aws &> /dev/null; then
     exit 1
 fi
 
-# ビルド
+# アクション別実行
+if [ "$ACTION" = "destroy" ]; then
+    echo "🗑️ Destroying Backend Stack..."
+    
+    # 確認プロンプト
+    read -p "Are you sure you want to destroy the ${ENVIRONMENT} backend infrastructure? (y/N): " -n 1 -r
+    echo
+    if [[ ! $REPLY =~ ^[Yy]$ ]]; then
+        echo "❌ Destruction cancelled"
+        exit 0
+    fi
+    
+    # スタック名を構築
+    STACK_NAME="${PROJECT_NAME}-${ENVIRONMENT}-BackendStack"
+    
+    echo "🗄️ Destroying Backend Stack: $STACK_NAME"
+    
+    # ビルド（CDK実行に必要）
+    echo "📦 Installing dependencies and building..."
+    npm install
+    npm run build
+    
+    # CDK destroy実行
+    cdk destroy --app "npx ts-node bin/backend.ts" \
+        --context environment="$ENVIRONMENT" \
+        --force \
+        --require-approval never
+    
+    echo "✅ Backend Stack destroyed successfully!"
+    echo ""
+    echo "📋 Cleanup completed:"
+    echo "   - ECS Service: Terminated"
+    echo "   - Load Balancer: Deleted"
+    echo "   - ECR Repository: Deleted (all environments)"
+    echo "   - Docker Images: Deleted"
+    echo "   - CloudWatch Logs: Deleted"
+    echo "   - IAM Roles: Deleted"
+    echo ""
+    echo "💡 Note:"
+    echo "   - Network and Database stacks are preserved"
+    echo "   - Delete those separately if needed"
+    
+    exit 0
+fi
+
+# Deploy処理（従来のコード）
 echo "📦 Installing dependencies and building..."
 npm install
 npm run build
