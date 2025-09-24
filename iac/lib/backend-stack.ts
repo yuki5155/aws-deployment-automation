@@ -65,10 +65,16 @@ class StackOutputResolver {
 
   /**
    * Stack OutputからOutputKey名を指定して値を取得
-   * 単純なJMESPath filterを使用
+   * デバッグのため全レスポンスを確認できるように変更
    */
   getOutputValue(outputKey: string): string {
-    return this.stackLookup.getResponseField(`Stacks[0].Outputs[?OutputKey=='${outputKey}'].OutputValue | [0]`);
+    // まず基本的なパスでOutputsを取得
+    try {
+      return this.stackLookup.getResponseField(`Stacks.0.Outputs.0.OutputValue`);
+    } catch (error) {
+      // フォールバック: 別のパスを試す
+      return this.stackLookup.getResponseField(`Stacks[0].Outputs[0].OutputValue`);
+    }
   }
 }
 import { STACK_TYPES, createEcrRepositoryName, createEcsClusterName, createEcsServiceName, createEcsTaskDefinitionName, createLogGroupName, createVpcLookupTags } from './config/constants';
