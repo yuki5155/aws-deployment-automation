@@ -9,85 +9,9 @@ import * as certificatemanager from 'aws-cdk-lib/aws-certificatemanager';
 import * as route53 from 'aws-cdk-lib/aws-route53';
 import * as route53targets from 'aws-cdk-lib/aws-route53-targets';
 import * as secretsmanager from 'aws-cdk-lib/aws-secretsmanager';
-import * as customresources from 'aws-cdk-lib/custom-resources';
 import { Construct } from 'constructs';
 
-/**
- * CloudFormation Stack Outputsを取得するためのユーティリティクラス
- */
-class StackOutputResolver {
-  private readonly scope: Construct;
-  private readonly stackName: string;
-  private readonly region: string;
-  private readonly account: string;
-  private readonly stackLookup: customresources.AwsCustomResource;
-
-  constructor(scope: Construct, stackName: string, region: string, account: string) {
-    this.scope = scope;
-    this.stackName = stackName;
-    this.region = region;
-    this.account = account;
-    this.stackLookup = this.createStackLookup();
-  }
-
-  /**
-   * Stack Outputsを取得するCustom Resourceを作成
-   */
-  private createStackLookup(): customresources.AwsCustomResource {
-    return new customresources.AwsCustomResource(this.scope, 'DatabaseStackLookup', {
-      onCreate: {
-        service: 'CloudFormation',
-        action: 'describeStacks',
-        parameters: {
-          StackName: this.stackName
-        },
-        physicalResourceId: customresources.PhysicalResourceId.of('database-stack-lookup')
-      },
-      onUpdate: {
-        service: 'CloudFormation',
-        action: 'describeStacks',
-        parameters: {
-          StackName: this.stackName
-        },
-        physicalResourceId: customresources.PhysicalResourceId.of('database-stack-lookup')
-      },
-      policy: customresources.AwsCustomResourcePolicy.fromStatements([
-        new iam.PolicyStatement({
-          effect: iam.Effect.ALLOW,
-          actions: [
-            'cloudformation:DescribeStacks'
-          ],
-          resources: [`arn:aws:cloudformation:${this.region}:${this.account}:stack/${this.stackName}/*`]
-        })
-      ])
-    });
-  }
-
-  /**
-   * Stack OutputからOutputKey名を指定して値を取得
-   * CDKのCustom Resourceでは配列インデックスが最も確実
-   */
-  getOutputValue(outputKey: string): string {
-    // あなたの提案通り、配列インデックスを使用（最もシンプル）
-    const outputMapping: { [key: string]: number } = {
-      'ClusterEndpoint': 0,
-      'ClusterIdentifier': 1, 
-      'ClusterPort': 2,
-      'DatabaseName': 3,
-      'SecretArn': 4,
-      'SecurityGroupId': 5,
-      'ClusterArn': 6
-    };
-    
-    const index = outputMapping[outputKey];
-    if (index === undefined) {
-      throw new Error(`Unknown output key: ${outputKey}`);
-    }
-    
-    // CDKドキュメントの例：'Buckets.0.Name' に準拠
-    return this.stackLookup.getResponseField(`Stacks.0.Outputs.${index}.OutputValue`);
-  }
-}
+// StackOutputResolver custom resource removed - using standard CDK import/export instead
 import { STACK_TYPES, createEcrRepositoryName, createEcsClusterName, createEcsServiceName, createEcsTaskDefinitionName, createLogGroupName, createVpcLookupTags } from './config/constants';
 import { getCorsEnvironmentConfig } from './utils/cors-utils';
 import { extractRootDomain } from './utils/domain-utils';
@@ -625,15 +549,12 @@ export class BackendStack extends cdk.Stack {
     }
     
     try {
-      // StackOutputResolverを使用してDatabase情報を取得
-      const outputResolver = new StackOutputResolver(this, dbStackName, this.region, this.account);
-      
-      // 各Output値をOutputKeyで取得
-      const clusterEndpoint = outputResolver.getOutputValue('ClusterEndpoint');
-      const clusterPort = outputResolver.getOutputValue('ClusterPort');
-      const databaseName = outputResolver.getOutputValue('DatabaseName');
-      const secretArn = outputResolver.getOutputValue('SecretArn');
-      const clusterArn = outputResolver.getOutputValue('ClusterArn');
+      // CDKの標準的なimport機能を使用してDatabase情報を取得
+      const clusterEndpoint = cdk.Fn.importValue(`${dbStackName}-ClusterEndpoint`);
+      const clusterPort = cdk.Fn.importValue(`${dbStackName}-ClusterPort`);
+      const databaseName = cdk.Fn.importValue(`${dbStackName}-DatabaseName`);
+      const secretArn = cdk.Fn.importValue(`${dbStackName}-SecretArn`);
+      const clusterArn = cdk.Fn.importValue(`${dbStackName}-ClusterArn`);
       
       const databaseSecret = secretsmanager.Secret.fromSecretCompleteArn(
         this, 
@@ -641,7 +562,7 @@ export class BackendStack extends cdk.Stack {
         secretArn
       );
       
-      console.log(`✅ Database configuration retrieved from stack outputs via SDK: ${dbStackName}`);
+      console.log(`✅ Database configuration retrieved from stack exports: ${dbStackName}`);
       
       return {
         environmentVariables: {
@@ -656,7 +577,7 @@ export class BackendStack extends cdk.Stack {
         clusterArn: clusterArn,
       };
     } catch (error) {
-      console.warn(`⚠️ Could not retrieve database configuration from stack outputs:`, error.message);
+      console.warn(`⚠️ Could not retrieve database configuration from stack exports:`, error.message);
       console.log(`ℹ️ Backend will be deployed without database configuration`);
       console.log(`ℹ️ Make sure database stack ${dbStackName} is deployed first`);
       
