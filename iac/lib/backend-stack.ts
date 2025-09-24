@@ -11,6 +11,65 @@ import * as route53targets from 'aws-cdk-lib/aws-route53-targets';
 import * as secretsmanager from 'aws-cdk-lib/aws-secretsmanager';
 import * as customresources from 'aws-cdk-lib/custom-resources';
 import { Construct } from 'constructs';
+
+/**
+ * CloudFormation Stack Outputsを取得するためのユーティリティクラス
+ */
+class StackOutputResolver {
+  private readonly scope: Construct;
+  private readonly stackName: string;
+  private readonly region: string;
+  private readonly account: string;
+  private readonly stackLookup: customresources.AwsCustomResource;
+
+  constructor(scope: Construct, stackName: string, region: string, account: string) {
+    this.scope = scope;
+    this.stackName = stackName;
+    this.region = region;
+    this.account = account;
+    this.stackLookup = this.createStackLookup();
+  }
+
+  /**
+   * Stack Outputsを取得するCustom Resourceを作成
+   */
+  private createStackLookup(): customresources.AwsCustomResource {
+    return new customresources.AwsCustomResource(this.scope, 'DatabaseStackLookup', {
+      onCreate: {
+        service: 'CloudFormation',
+        action: 'describeStacks',
+        parameters: {
+          StackName: this.stackName
+        },
+        physicalResourceId: customresources.PhysicalResourceId.of('database-stack-lookup')
+      },
+      onUpdate: {
+        service: 'CloudFormation',
+        action: 'describeStacks',
+        parameters: {
+          StackName: this.stackName
+        },
+        physicalResourceId: customresources.PhysicalResourceId.of('database-stack-lookup')
+      },
+      policy: customresources.AwsCustomResourcePolicy.fromStatements([
+        new iam.PolicyStatement({
+          effect: iam.Effect.ALLOW,
+          actions: [
+            'cloudformation:DescribeStacks'
+          ],
+          resources: [`arn:aws:cloudformation:${this.region}:${this.account}:stack/${this.stackName}/*`]
+        })
+      ])
+    });
+  }
+
+  /**
+   * Stack OutputからOutputKey名を指定して値を取得
+   */
+  getOutputValue(outputKey: string): string {
+    return this.stackLookup.getResponseField(`Stacks.0.Outputs.?OutputKey==\`${outputKey}\`.OutputValue | [0]`);
+  }
+}
 import { STACK_TYPES, createEcrRepositoryName, createEcsClusterName, createEcsServiceName, createEcsTaskDefinitionName, createLogGroupName, createVpcLookupTags } from './config/constants';
 import { getCorsEnvironmentConfig } from './utils/cors-utils';
 import { extractRootDomain } from './utils/domain-utils';
@@ -530,66 +589,14 @@ export class BackendStack extends cdk.Stack {
     }
     
     try {
-      // AWS SDK via CloudFormationでStack Outputsを取得
-      const stackOutputsLookup = new customresources.AwsCustomResource(this, 'DatabaseStackOutputs', {
-        onCreate: {
-          service: 'CloudFormation',
-          action: 'describeStacks',
-          parameters: {
-            StackName: dbStackName
-          },
-          physicalResourceId: customresources.PhysicalResourceId.of('database-stack-outputs')
-        },
-        onUpdate: {
-          service: 'CloudFormation',
-          action: 'describeStacks',
-          parameters: {
-            StackName: dbStackName
-          },
-          physicalResourceId: customresources.PhysicalResourceId.of('database-stack-outputs')
-        },
-        policy: customresources.AwsCustomResourcePolicy.fromStatements([
-          new iam.PolicyStatement({
-            effect: iam.Effect.ALLOW,
-            actions: [
-              'cloudformation:DescribeStacks'
-            ],
-            resources: [`arn:aws:cloudformation:${this.region}:${this.account}:stack/${dbStackName}/*`]
-          })
-        ])
-      });
-
-      // CloudFormation Exportsから直接データベース情報を取得
-      const exportsLookup = new customresources.AwsCustomResource(this, 'DatabaseExportsLookup', {
-        onCreate: {
-          service: 'CloudFormation',
-          action: 'listExports',
-          parameters: {},
-          physicalResourceId: customresources.PhysicalResourceId.of('database-exports-lookup')
-        },
-        onUpdate: {
-          service: 'CloudFormation',
-          action: 'listExports',
-          parameters: {},
-          physicalResourceId: customresources.PhysicalResourceId.of('database-exports-lookup')
-        },
-        policy: customresources.AwsCustomResourcePolicy.fromStatements([
-          new iam.PolicyStatement({
-            effect: iam.Effect.ALLOW,
-            actions: [
-              'cloudformation:ListExports'
-            ],
-            resources: ['*']
-          })
-        ])
-      });
-
-      // より確実な検索方法を使用
-      const exportPrefix = `${dbStackName}-`;
-      const clusterEndpoint = exportsLookup.getResponseField(`Exports[?starts_with(Name, '${exportPrefix}') && ends_with(Name, 'ClusterEndpoint')].Value | [0]`);
-      const clusterPort = exportsLookup.getResponseField(`Exports[?starts_with(Name, '${exportPrefix}') && ends_with(Name, 'ClusterPort')].Value | [0]`);
-      const databaseName = exportsLookup.getResponseField(`Exports[?starts_with(Name, '${exportPrefix}') && ends_with(Name, 'DatabaseName')].Value | [0]`);
-      const secretArn = exportsLookup.getResponseField(`Exports[?starts_with(Name, '${exportPrefix}') && ends_with(Name, 'SecretArn')].Value | [0]`);
+      // StackOutputResolverを使用してDatabase情報を取得
+      const outputResolver = new StackOutputResolver(this, dbStackName, this.region, this.account);
+      
+      // 各Output値を取得
+      const clusterEndpoint = outputResolver.getOutputValue('ClusterEndpoint');
+      const clusterPort = outputResolver.getOutputValue('ClusterPort');
+      const databaseName = outputResolver.getOutputValue('DatabaseName');
+      const secretArn = outputResolver.getOutputValue('SecretArn');
       
       const databaseSecret = secretsmanager.Secret.fromSecretCompleteArn(
         this, 
@@ -618,4 +625,5 @@ export class BackendStack extends cdk.Stack {
       return {};
     }
   }
+
 } 
