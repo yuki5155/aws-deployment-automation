@@ -9,6 +9,7 @@ import * as certificatemanager from 'aws-cdk-lib/aws-certificatemanager';
 import * as route53 from 'aws-cdk-lib/aws-route53';
 import * as route53targets from 'aws-cdk-lib/aws-route53-targets';
 import * as secretsmanager from 'aws-cdk-lib/aws-secretsmanager';
+import * as customresources from 'aws-cdk-lib/custom-resources';
 import { Construct } from 'constructs';
 import { STACK_TYPES, createEcrRepositoryName, createEcsClusterName, createEcsServiceName, createEcsTaskDefinitionName, createLogGroupName, createVpcLookupTags } from './config/constants';
 import { getCorsEnvironmentConfig } from './utils/cors-utils';
@@ -523,74 +524,51 @@ export class BackendStack extends cdk.Stack {
     const dbStackName = databaseStackName || `${this.projectName}-${environment}-DatabaseStack`;
     
     try {
-      // 基本情報はExport/Importで取得
-      const clusterEndpoint = cdk.Fn.importValue(`${dbStackName}-ClusterEndpoint`);
-      const clusterPort = cdk.Fn.importValue(`${dbStackName}-ClusterPort`);
-      const databaseName = cdk.Fn.importValue(`${dbStackName}-DatabaseName`);
+      // AWS SDKを使ってシークレットARNを動的に検索
+      const secretLookup = new customresources.AwsCustomResource(this, 'DatabaseSecretLookup', {
+        onUpdate: {
+          service: 'SecretsManager',
+          action: 'listSecrets',
+          parameters: {
+            Filters: [
+              {
+                Key: 'name',
+                Values: [`rds-db-credentials/${this.projectName}-${environment}-db-cluster`]
+              }
+            ]
+          },
+          physicalResourceId: customresources.PhysicalResourceId.of('database-secret-lookup')
+        },
+        policy: customresources.AwsCustomResourcePolicy.fromSdkCalls({
+          resources: [`arn:aws:secretsmanager:${this.region}:${this.account}:secret:*`]
+        })
+      });
+
+      // 検索結果からシークレットARNを取得
+      const secretArn = secretLookup.getResponseField('SecretList.0.ARN');
       
-      // シークレットARNを安全にimportする
-      let databaseSecret;
-      let secretMethod = 'unknown';
+      // シークレットを作成
+      const databaseSecret = secretsmanager.Secret.fromSecretCompleteArn(
+        this, 
+        'DatabaseSecret',
+        secretArn
+      );
       
-      try {
-        // 方法1: 名前ベースの検索（RDS自動生成パターン - 最も確実で柔軟）
-        databaseSecret = secretsmanager.Secret.fromSecretNameV2(
-          this, 
-          'DatabaseSecret',
-          `rds-db-credentials/${this.projectName}-${environment}-db-cluster`
-        );
-        secretMethod = 'name-lookup';
-        console.log(`✅ Using name-based secret lookup (no exports required)`);
-      } catch (nameError) {
-        try {
-          // 方法2: パターンマッチング（より広範な検索）
-          console.log(`⚠️ Name-based lookup failed, trying partial ARN pattern...`);
-          databaseSecret = secretsmanager.Secret.fromSecretPartialArn(
-            this, 
-            'DatabaseSecret',
-            `arn:aws:secretsmanager:${this.region}:${this.account}:secret:rds-db-credentials/${this.projectName}-${environment}-db-cluster-`
-          );
-          secretMethod = 'partial-arn';
-          console.log(`✅ Using partial ARN pattern matching`);
-        } catch (partialError) {
-          // 方法3: より柔軟なパターン（プロジェクト名のバリエーション対応）
-          console.log(`⚠️ Standard patterns failed, trying flexible pattern...`);
-          databaseSecret = secretsmanager.Secret.fromSecretPartialArn(
-            this, 
-            'DatabaseSecret',
-            `arn:aws:secretsmanager:${this.region}:${this.account}:secret:rds-db-credentials/`
-          );
-          secretMethod = 'flexible-pattern';
-          console.log(`✅ Using flexible pattern matching`);
-        }
-      }
-      
-      console.log(`✅ Database configuration imported from stack: ${dbStackName} (method: ${secretMethod})`);
+      console.log(`✅ Database secret discovered via AWS SDK for cluster: ${this.projectName}-${environment}-db-cluster`);
       
       return {
-        environmentVariables: {
-          POSTGRES_HOST: clusterEndpoint,
-          POSTGRES_PORT: clusterPort,
-          POSTGRES_DB: databaseName,
-          DB_SECRET_METHOD: secretMethod, // For debugging
-        },
+        environmentVariables: {},
         secrets: {
           POSTGRES_USER: ecs.Secret.fromSecretsManager(databaseSecret, 'username'),
           POSTGRES_PASSWORD: ecs.Secret.fromSecretsManager(databaseSecret, 'password'),
         },
       };
     } catch (error) {
-      console.warn(`⚠️ Could not configure database connection from ${dbStackName}:`);
-      console.warn(`   Error: ${error.message}`);
+      console.warn(`⚠️ Could not discover database secret via SDK:`, error.message);
       console.log(`ℹ️ Backend will be deployed without database configuration`);
       console.log(`ℹ️ To use database: Deploy the database stack first, then redeploy the backend`);
       
-      return {
-        environmentVariables: {
-          NO_DATABASE_MODE: 'true',
-          DB_ERROR: 'Database configuration failed - check logs',
-        },
-      };
+      return {};
     }
   }
 } 
