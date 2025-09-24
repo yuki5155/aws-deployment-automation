@@ -65,17 +65,17 @@ class StackOutputResolver {
 
   /**
    * Stack OutputからOutputKey名を指定して値を取得
-   * 直接配列インデックスでアクセス（最も確実）
+   * CDKのCustom Resourceでは配列インデックスが最も確実
    */
   getOutputValue(outputKey: string): string {
-    // Database Stackの確認済み順序を使用
+    // あなたの提案通り、配列インデックスを使用（最もシンプル）
     const outputMapping: { [key: string]: number } = {
-      'ClusterEndpoint': 0,    // autotemp-dev-db-cluster.cluster-cpzjawym2dfq.ap-northeast-1.rds.amazonaws.com
-      'ClusterIdentifier': 1,  // autotemp-dev-db-cluster
-      'ClusterPort': 2,        // 5432
-      'DatabaseName': 3,       // maindb
-      'SecretArn': 4,          // arn:aws:secretsmanager:...
-      'SecurityGroupId': 5     // sg-04876f0313f143d1c
+      'ClusterEndpoint': 0,
+      'ClusterIdentifier': 1, 
+      'ClusterPort': 2,
+      'DatabaseName': 3,
+      'SecretArn': 4,
+      'SecurityGroupId': 5
     };
     
     const index = outputMapping[outputKey];
@@ -83,7 +83,8 @@ class StackOutputResolver {
       throw new Error(`Unknown output key: ${outputKey}`);
     }
     
-    return this.stackLookup.getResponseField(`Stacks[0].Outputs[${index}].OutputValue`);
+    // CDKドキュメントの例：'Buckets.0.Name' に準拠
+    return this.stackLookup.getResponseField(`Stacks.0.Outputs.${index}.OutputValue`);
   }
 }
 import { STACK_TYPES, createEcrRepositoryName, createEcsClusterName, createEcsServiceName, createEcsTaskDefinitionName, createLogGroupName, createVpcLookupTags } from './config/constants';
@@ -608,7 +609,7 @@ export class BackendStack extends cdk.Stack {
       // StackOutputResolverを使用してDatabase情報を取得
       const outputResolver = new StackOutputResolver(this, dbStackName, this.region, this.account);
       
-      // 各Output値を取得
+      // 各Output値をOutputKeyで取得
       const clusterEndpoint = outputResolver.getOutputValue('ClusterEndpoint');
       const clusterPort = outputResolver.getOutputValue('ClusterPort');
       const databaseName = outputResolver.getOutputValue('DatabaseName');
