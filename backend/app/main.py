@@ -29,12 +29,15 @@ app.add_middleware(
 async def health_check():
     """
     Health check endpoint to verify the service is running
+    ALB-friendly: Always returns 200 OK if FastAPI is running
+    Database status is informational only
     """
-    # サービス基本情報
+    # サービス基本情報（常にhealthy）
     health_status = {
         "status": "healthy",
         "message": "Service is running",
         "environment": os.getenv("ENV", "unknown"),
+        "timestamp": os.getenv("DEPLOYMENT_TIMESTAMP", "unknown"),
         "database": {
             "configured": False,
             "connected": False,
@@ -42,23 +45,49 @@ async def health_check():
         }
     }
     
-    # データベース接続情報の確認
+    # データベース接続情報の確認（エラーでもサービス自体はhealthy）
+    no_database_mode = os.getenv("NO_DATABASE_MODE", "false").lower() == "true"
+    db_error = os.getenv("DB_ERROR")
     postgres_host = os.getenv("POSTGRES_HOST")
-    if postgres_host:
+    
+    if no_database_mode:
+        health_status["database"]["message"] = f"No database mode: {db_error or 'Database configuration disabled'}"
+    elif postgres_host:
         health_status["database"]["configured"] = True
         try:
-            # データベース接続テスト
-            if test_connection():
-                health_status["database"]["connected"] = True
-                health_status["database"]["message"] = "Database connection successful"
-            else:
-                health_status["database"]["message"] = "Database connection failed"
-                health_status["status"] = "degraded"
+            # データベース接続テスト（タイムアウト付き）
+            import signal
+            
+            def timeout_handler(signum, frame):
+                raise TimeoutError("Database connection timeout")
+            
+            signal.signal(signal.SIGALRM, timeout_handler)
+            signal.alarm(5)  # 5秒でタイムアウト
+            
+            try:
+                if test_connection():
+                    health_status["database"]["connected"] = True
+                    health_status["database"]["message"] = "Database connection successful"
+                else:
+                    health_status["database"]["message"] = "Database connection failed"
+            finally:
+                signal.alarm(0)  # タイムアウトをクリア
+                
+        except TimeoutError:
+            health_status["database"]["message"] = "Database connection timeout (5s)"
         except Exception as e:
-            health_status["database"]["message"] = "Database connection error"
-            health_status["status"] = "degraded"
+            health_status["database"]["message"] = f"Database connection error: {str(e)[:100]}"
     
+    # サービス自体は常にhealthy（FastAPIが応答している限り）
     return health_status
+
+
+@app.get("/health/ready")
+async def readiness_check():
+    """
+    Simple readiness check for ALB - always returns 200 OK if FastAPI is running
+    """
+    return {"status": "ready", "message": "Service is ready to receive traffic"}
 
 
 @app.post("/postsession")

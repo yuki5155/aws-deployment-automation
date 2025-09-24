@@ -130,6 +130,13 @@ export class DatabaseStack extends cdk.Stack {
       exportName: `${this.stackName}-SecurityGroupId`,
     });
 
+    // シークレットARNを出力（Backend Stackから参照されるため）
+    new cdk.CfnOutput(this, 'SecretArn', {
+      value: this.secret.secretArn,
+      description: 'Aurora PostgreSQL credentials secret ARN',
+      exportName: `${this.stackName}-SecretArn`,
+    });
+
     // タグを追加
     cdk.Tags.of(this).add('Project', this.projectName);
     cdk.Tags.of(this).add('Environment', environment);

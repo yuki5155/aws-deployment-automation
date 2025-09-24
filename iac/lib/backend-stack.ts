@@ -251,6 +251,7 @@ export class BackendStack extends cdk.Stack {
         ENV: environment,
         PORT: containerPort.toString(),
         SKIP_MIGRATIONS: 'true', // Skip migrations in app container
+        DEPLOYMENT_TIMESTAMP: new Date().toISOString(), // Track deployment time
         // CORS設定（ドメインベース）
         ...this.buildCorsEnvironmentConfig(environment, props.domainName),
         // データベース接続情報
@@ -260,11 +261,11 @@ export class BackendStack extends cdk.Stack {
       // Direct uvicorn command - no migration startup
       command: ['uvicorn', 'app.main:app', '--host', '0.0.0.0', '--port', containerPort.toString()],
       healthCheck: {
-        command: ['CMD-SHELL', `curl -f http://localhost:${containerPort}/health || exit 1`],
+        command: ['CMD-SHELL', `curl -f http://localhost:${containerPort}/health/ready || exit 1`],
         interval: cdk.Duration.seconds(30),
-        timeout: cdk.Duration.seconds(5),
-        retries: 2, // Reduced since no migration wait
-        startPeriod: cdk.Duration.seconds(60), // Reduced startup time (no migrations)
+        timeout: cdk.Duration.seconds(5), // Simple check - faster timeout
+        retries: 3, // More retries for stability
+        startPeriod: cdk.Duration.seconds(90), // Reasonable startup time
       },
     });
 
@@ -289,13 +290,13 @@ export class BackendStack extends cdk.Stack {
       targetGroupName: `${this.projectName}-${environment}-backend-tg`,
       healthCheck: {
         enabled: true,
-        path: '/health',
+        path: '/health/ready', // Simple endpoint without DB checks
         protocol: elbv2.Protocol.HTTP,
         port: containerPort.toString(),
         healthyThresholdCount: 2,
-        unhealthyThresholdCount: 10, // More tolerance during migration startup
-        timeout: cdk.Duration.seconds(30),
-        interval: cdk.Duration.seconds(60),
+        unhealthyThresholdCount: 3, // Faster failure detection
+        timeout: cdk.Duration.seconds(10), // Reduced timeout for simple check
+        interval: cdk.Duration.seconds(30), // Regular checks
         healthyHttpCodes: '200',
       },
     });
@@ -311,10 +312,10 @@ export class BackendStack extends cdk.Stack {
         subnetType: ec2.SubnetType.PUBLIC, // 一時的にすべての環境でパブリックサブネット使用
       },
       enableExecuteCommand: true,
-      minHealthyPercent: 0,
-      maxHealthyPercent: 100,
-      circuitBreaker: { rollback: false },
-      healthCheckGracePeriod: cdk.Duration.seconds(120), // Reduced grace period (no migrations)
+      minHealthyPercent: 50, // Keep some instances healthy during deployment
+      maxHealthyPercent: 200, // Allow scaling during deployment
+      circuitBreaker: { rollback: true }, // Enable automatic rollback
+      healthCheckGracePeriod: cdk.Duration.seconds(180), // Increased grace period for DB startup
     });
 
     // サービスをターゲットグループに関連付け
@@ -527,28 +528,48 @@ export class BackendStack extends cdk.Stack {
       const clusterPort = cdk.Fn.importValue(`${dbStackName}-ClusterPort`);
       const databaseName = cdk.Fn.importValue(`${dbStackName}-DatabaseName`);
       
-      // シークレットARNをパターンマッチングで動的検索（最も柔軟で確実）
-      const databaseSecret = secretsmanager.Secret.fromSecretPartialArn(
-        this, 
-        'DatabaseSecret',
-        cdk.Fn.sub(
-          'arn:aws:secretsmanager:${region}:${account}:secret:rds-db-credentials/${clusterName}-',
-          {
-            region: this.region,
-            account: this.account,
-            clusterName: `${this.projectName}-${environment}-db-cluster`,
-          }
-        )
-      );
+      // シークレットARNを安全にimportする
+      let databaseSecret;
+      let secretMethod = 'unknown';
       
-      console.log(`✅ Database configuration imported from Aurora Serverless stack: ${dbStackName}`);
-      console.log(`✅ Using dynamic secret lookup for cluster: ${this.projectName}-${environment}-db-cluster`);
+      try {
+        // 方法1: Database Stackから直接Export/Importする（最も確実）
+        const secretArn = cdk.Fn.importValue(`${dbStackName}-SecretArn`);
+        databaseSecret = secretsmanager.Secret.fromSecretCompleteArn(this, 'DatabaseSecret', secretArn);
+        secretMethod = 'exported-arn';
+        console.log(`✅ Using exported secret ARN from database stack`);
+      } catch (exportError) {
+        try {
+          // 方法2: 名前ベースの検索（RDS自動生成パターン）
+          console.log(`⚠️ Could not import secret ARN, trying name-based lookup...`);
+          databaseSecret = secretsmanager.Secret.fromSecretNameV2(
+            this, 
+            'DatabaseSecret',
+            `rds-db-credentials/${this.projectName}-${environment}-db-cluster`
+          );
+          secretMethod = 'name-lookup';
+          console.log(`✅ Using name-based secret lookup`);
+        } catch (nameError) {
+          // 方法3: パターンマッチング（最も柔軟）
+          console.log(`⚠️ Name-based lookup failed, trying partial ARN pattern...`);
+          databaseSecret = secretsmanager.Secret.fromSecretPartialArn(
+            this, 
+            'DatabaseSecret',
+            `arn:aws:secretsmanager:${this.region}:${this.account}:secret:rds-db-credentials/${this.projectName}-${environment}-db-cluster-`
+          );
+          secretMethod = 'partial-arn';
+          console.log(`✅ Using partial ARN pattern matching`);
+        }
+      }
+      
+      console.log(`✅ Database configuration imported from stack: ${dbStackName} (method: ${secretMethod})`);
       
       return {
         environmentVariables: {
           POSTGRES_HOST: clusterEndpoint,
           POSTGRES_PORT: clusterPort,
           POSTGRES_DB: databaseName,
+          DB_SECRET_METHOD: secretMethod, // For debugging
         },
         secrets: {
           POSTGRES_USER: ecs.Secret.fromSecretsManager(databaseSecret, 'username'),
@@ -556,11 +577,17 @@ export class BackendStack extends cdk.Stack {
         },
       };
     } catch (error) {
-      console.warn(`⚠️ Could not import database configuration from ${dbStackName}:`, error.message);
+      console.warn(`⚠️ Could not configure database connection from ${dbStackName}:`);
+      console.warn(`   Error: ${error.message}`);
       console.log(`ℹ️ Backend will be deployed without database configuration`);
       console.log(`ℹ️ To use database: Deploy the database stack first, then redeploy the backend`);
       
-      return {};
+      return {
+        environmentVariables: {
+          NO_DATABASE_MODE: 'true',
+          DB_ERROR: 'Database configuration failed - check logs',
+        },
+      };
     }
   }
 } 
