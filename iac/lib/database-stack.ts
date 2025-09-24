@@ -137,6 +137,13 @@ export class DatabaseStack extends cdk.Stack {
       exportName: `${this.stackName}-SecretArn`,
     });
 
+    // クラスターARNを出力（RDS Data API アクセス用）
+    new cdk.CfnOutput(this, 'ClusterArn', {
+      value: this.cluster.clusterArn,
+      description: 'Aurora PostgreSQL cluster ARN for Data API access',
+      exportName: `${this.stackName}-ClusterArn`,
+    });
+
     // タグを追加
     cdk.Tags.of(this).add('Project', this.projectName);
     cdk.Tags.of(this).add('Environment', environment);

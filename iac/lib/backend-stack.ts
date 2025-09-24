@@ -75,7 +75,8 @@ class StackOutputResolver {
       'ClusterPort': 2,
       'DatabaseName': 3,
       'SecretArn': 4,
-      'SecurityGroupId': 5
+      'SecurityGroupId': 5,
+      'ClusterArn': 6
     };
     
     const index = outputMapping[outputKey];
@@ -231,6 +232,8 @@ export class BackendStack extends cdk.Stack {
       ],
     }));
 
+    // RDS Data API permissions will be added later when database config is available
+
     // ECSタスク実行ロールを作成（Secrets Manager用）
     const executionRole = new iam.Role(this, 'BackendExecutionRole', {
       assumedBy: new iam.ServicePrincipal('ecs-tasks.amazonaws.com'),
@@ -255,6 +258,8 @@ export class BackendStack extends cdk.Stack {
       ],
     }));
 
+    // RDS Data API permissions will be added later when database config is available
+
     // アプリケーション用タスク定義を作成
     const taskDefinition = new ecs.FargateTaskDefinition(this, 'BackendTaskDefinition', {
       family: createEcsTaskDefinitionName(this.projectName, environment),
@@ -276,6 +281,19 @@ export class BackendStack extends cdk.Stack {
     // データベース情報を取得（データベーススタックがデプロイされている場合）
     const databaseConfig = this.getDatabaseConfig(environment, props.databaseStackName);
     const hasDatabaseConfig = databaseConfig.environmentVariables && Object.keys(databaseConfig.environmentVariables).length > 0;
+
+    // RDS Data API permissions を設定（データベースが利用可能な場合のみ）
+    if (hasDatabaseConfig && databaseConfig.clusterArn) {
+      console.log(`✅ Configuring RDS Data API permissions for cluster: ${databaseConfig.clusterArn}`);
+      
+      // Use actual cluster ARN for more secure IAM policies
+      const rdsDataApiResources = [databaseConfig.clusterArn];
+      
+      // Update the IAM policies to use the actual cluster ARN
+      this.updateRdsDataApiPermissions(taskRole, executionRole, rdsDataApiResources);
+    } else {
+      console.log(`ℹ️ Database not configured - skipping RDS Data API permissions`);
+    }
 
     // マイグレーション専用コンテナを追加（データベースがある場合のみ）
     let migrationContainer;
@@ -595,6 +613,7 @@ export class BackendStack extends cdk.Stack {
   private getDatabaseConfig(environment: string, databaseStackName?: string): {
     environmentVariables?: Record<string, string>;
     secrets?: Record<string, ecs.Secret>;
+    clusterArn?: string;
   } {
     const dbStackName = databaseStackName || `${this.projectName}-${environment}-DatabaseStack`;
     
@@ -614,6 +633,7 @@ export class BackendStack extends cdk.Stack {
       const clusterPort = outputResolver.getOutputValue('ClusterPort');
       const databaseName = outputResolver.getOutputValue('DatabaseName');
       const secretArn = outputResolver.getOutputValue('SecretArn');
+      const clusterArn = outputResolver.getOutputValue('ClusterArn');
       
       const databaseSecret = secretsmanager.Secret.fromSecretCompleteArn(
         this, 
@@ -633,6 +653,7 @@ export class BackendStack extends cdk.Stack {
           POSTGRES_USER: ecs.Secret.fromSecretsManager(databaseSecret, 'username'),
           POSTGRES_PASSWORD: ecs.Secret.fromSecretsManager(databaseSecret, 'password'),
         },
+        clusterArn: clusterArn,
       };
     } catch (error) {
       console.warn(`⚠️ Could not retrieve database configuration from stack outputs:`, error.message);
@@ -641,6 +662,35 @@ export class BackendStack extends cdk.Stack {
       
       return {};
     }
+  }
+
+  /**
+   * RDS Data API 用のIAM権限を追加
+   */
+  private updateRdsDataApiPermissions(taskRole: iam.Role, executionRole: iam.Role, clusterArns: string[]): void {
+    const rdsDataApiActions = [
+      'rds-data:ExecuteStatement',
+      'rds-data:BatchExecuteStatement',
+      'rds-data:BeginTransaction',
+      'rds-data:CommitTransaction',
+      'rds-data:RollbackTransaction'
+    ];
+
+    // Task role に RDS Data API 権限を追加
+    taskRole.addToPolicy(new iam.PolicyStatement({
+      effect: iam.Effect.ALLOW,
+      actions: rdsDataApiActions,
+      resources: clusterArns,
+    }));
+
+    // Execution role に RDS Data API 権限を追加
+    executionRole.addToPolicy(new iam.PolicyStatement({
+      effect: iam.Effect.ALLOW,
+      actions: rdsDataApiActions,
+      resources: clusterArns,
+    }));
+
+    console.log(`✅ Added RDS Data API permissions for clusters: ${clusterArns.join(', ')}`);
   }
 
 } 
