@@ -523,75 +523,66 @@ export class BackendStack extends cdk.Stack {
     const dbStackName = databaseStackName || `${this.projectName}-${environment}-DatabaseStack`;
     
     try {
-      // AWS SDKを使ってRDSシークレットを検索
-      const secretLookup = new customresources.AwsCustomResource(this, 'DatabaseSecretLookup', {
+      // AWS SDK via CloudFormationでStack Outputsを取得
+      const stackOutputsLookup = new customresources.AwsCustomResource(this, 'DatabaseStackOutputs', {
         onCreate: {
-          service: 'SecretsManager',
-          action: 'listSecrets',
+          service: 'CloudFormation',
+          action: 'describeStacks',
           parameters: {
-            Filters: [
-              {
-                Key: 'name',
-                Values: [`rds-db-credentials/`] // RDS auto-generated secrets
-              }
-            ]
+            StackName: dbStackName
           },
-          physicalResourceId: customresources.PhysicalResourceId.of('database-secret-lookup')
+          physicalResourceId: customresources.PhysicalResourceId.of('database-stack-outputs')
         },
         onUpdate: {
-          service: 'SecretsManager', 
-          action: 'listSecrets',
+          service: 'CloudFormation',
+          action: 'describeStacks',
           parameters: {
-            Filters: [
-              {
-                Key: 'name', 
-                Values: [`rds-db-credentials/`]
-              }
-            ]
+            StackName: dbStackName
           },
-          physicalResourceId: customresources.PhysicalResourceId.of('database-secret-lookup')
+          physicalResourceId: customresources.PhysicalResourceId.of('database-stack-outputs')
         },
         policy: customresources.AwsCustomResourcePolicy.fromStatements([
           new iam.PolicyStatement({
             effect: iam.Effect.ALLOW,
             actions: [
-              'secretsmanager:ListSecrets',
-              'secretsmanager:DescribeSecret'
+              'cloudformation:DescribeStacks'
+            ],
+            resources: [`arn:aws:cloudformation:${this.region}:${this.account}:stack/${dbStackName}/*`]
+          })
+        ])
+      });
+
+      // Stack OutputsからRDSクラスター情報を検索して取得
+      const clusterLookup = new customresources.AwsCustomResource(this, 'RdsClusterFromOutputs', {
+        onCreate: {
+          service: 'RDS',
+          action: 'describeDBClusters',
+          parameters: {
+            DBClusterIdentifier: stackOutputsLookup.getResponseField('Stacks.0.Outputs.0.OutputValue') // ClusterIdentifier
+          },
+          physicalResourceId: customresources.PhysicalResourceId.of('rds-cluster-from-outputs')
+        },
+        onUpdate: {
+          service: 'RDS',
+          action: 'describeDBClusters',
+          parameters: {
+            DBClusterIdentifier: stackOutputsLookup.getResponseField('Stacks.0.Outputs.0.OutputValue')
+          },
+          physicalResourceId: customresources.PhysicalResourceId.of('rds-cluster-from-outputs')
+        },
+        policy: customresources.AwsCustomResourcePolicy.fromStatements([
+          new iam.PolicyStatement({
+            effect: iam.Effect.ALLOW,
+            actions: [
+              'rds:DescribeDBClusters'
             ],
             resources: ['*']
           })
         ])
       });
 
-      // RDSクラスター情報を検索
-      const rdsLookup = new customresources.AwsCustomResource(this, 'RdsClusterLookup', {
-        onCreate: {
-          service: 'RDS',
-          action: 'describeClusters',
-          parameters: {},
-          physicalResourceId: customresources.PhysicalResourceId.of('rds-cluster-lookup')
-        },
-        onUpdate: {
-          service: 'RDS',
-          action: 'describeClusters', 
-          parameters: {},
-          physicalResourceId: customresources.PhysicalResourceId.of('rds-cluster-lookup')
-        },
-        policy: customresources.AwsCustomResourcePolicy.fromStatements([
-          new iam.PolicyStatement({
-            effect: iam.Effect.ALLOW,
-            actions: [
-              'rds:DescribeClusters'
-            ],
-            resources: ['*']
-          })
-        ])
-      });
-
-      // シークレットARNとクラスター情報を取得
-      const secretArn = secretLookup.getResponseField('SecretList.0.ARN');
-      const clusterEndpoint = rdsLookup.getResponseField('Clusters.0.Endpoint');
-      const clusterPort = rdsLookup.getResponseField('Clusters.0.Port'); 
+      // RDSクラスターからシークレットARNを取得
+      const secretArn = clusterLookup.getResponseField('DBClusters.0.MasterUserSecret.SecretArn');
       
       const databaseSecret = secretsmanager.Secret.fromSecretCompleteArn(
         this, 
@@ -599,13 +590,17 @@ export class BackendStack extends cdk.Stack {
         secretArn
       );
       
-      console.log(`✅ Database configuration discovered via AWS SDK scanning`);
+      // Stack Outputsから接続情報を取得
+      const clusterEndpoint = clusterLookup.getResponseField('DBClusters.0.Endpoint');
+      const clusterPort = clusterLookup.getResponseField('DBClusters.0.Port');
+      
+      console.log(`✅ Database configuration retrieved from stack outputs via SDK: ${dbStackName}`);
       
       return {
         environmentVariables: {
           POSTGRES_HOST: clusterEndpoint,
-          POSTGRES_PORT: clusterPort.toString(),
-          POSTGRES_DB: 'maindb', // Default RDS database name
+          POSTGRES_PORT: clusterPort,
+          POSTGRES_DB: 'maindb',
         },
         secrets: {
           POSTGRES_USER: ecs.Secret.fromSecretsManager(databaseSecret, 'username'),
@@ -613,9 +608,9 @@ export class BackendStack extends cdk.Stack {
         },
       };
     } catch (error) {
-      console.warn(`⚠️ Could not scan for database configuration:`, error.message);
+      console.warn(`⚠️ Could not retrieve database configuration from stack outputs:`, error.message);
       console.log(`ℹ️ Backend will be deployed without database configuration`);
-      console.log(`ℹ️ If database exists, check that RDS cluster and secrets are properly configured`);
+      console.log(`ℹ️ Make sure database stack ${dbStackName} is deployed first`);
       
       return {};
     }
