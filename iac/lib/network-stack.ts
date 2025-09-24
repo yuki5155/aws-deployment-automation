@@ -145,16 +145,20 @@ export class NetworkStack extends cdk.Stack {
       'Allow HTTPS traffic from VPC'
     );
 
+    // サブネット設定を決定（プライベートサブネットがあればプライベート、なければパブリック）
+    const hasPrivateSubnets = this.vpc.privateSubnets.length > 0;
+    const subnetSelection = hasPrivateSubnets 
+      ? { subnetType: ec2.SubnetType.PRIVATE_WITH_EGRESS }
+      : { subnetType: ec2.SubnetType.PUBLIC };
+
     // Secrets Manager VPCエンドポイントを作成
     this.vpc.addInterfaceEndpoint('SecretsManagerEndpoint', {
       service: ec2.InterfaceVpcEndpointAwsService.SECRETS_MANAGER,
-      subnets: {
-        subnetType: ec2.SubnetType.PRIVATE_WITH_EGRESS,
-      },
+      subnets: subnetSelection,
       securityGroups: [vpcEndpointSecurityGroup],
       privateDnsEnabled: true,
     });
 
-    console.log('✅ VPC Endpoints created for Secrets Manager');
+    console.log(`✅ VPC Endpoints created for Secrets Manager in ${hasPrivateSubnets ? 'private' : 'public'} subnets`);
   }
 } 

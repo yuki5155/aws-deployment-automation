@@ -117,6 +117,20 @@ export class BackendStack extends cdk.Stack {
     // VPCを既存のものから取得（NetworkStackで作成されたものを想定）
     const vpc = this.getVpc(environment);
 
+    // ECSタスク用のセキュリティグループを作成
+    const ecsTaskSecurityGroup = new ec2.SecurityGroup(this, 'EcsTaskSecurityGroup', {
+      vpc: vpc,
+      description: 'Security group for ECS tasks',
+      allowAllOutbound: true, // Secrets Manager, ECR, CloudWatch Logs へのアクセス用
+    });
+
+    // ALBからECSタスクへのアクセスを許可
+    ecsTaskSecurityGroup.addIngressRule(
+      ec2.Peer.anyIpv4(),
+      ec2.Port.tcp(containerPort),
+      'Allow ALB access to ECS tasks'
+    );
+
     // ECSクラスターを作成
     this.cluster = new ecs.Cluster(this, 'BackendCluster', {
       clusterName: createEcsClusterName(this.projectName, environment),
@@ -320,16 +334,31 @@ export class BackendStack extends cdk.Stack {
       },
     });
 
+    // サブネット設定を環境に応じて決定
+    const hasPrivateSubnets = vpc.privateSubnets.length > 0;
+    const subnetConfig = hasPrivateSubnets 
+      ? {
+          subnetType: ec2.SubnetType.PRIVATE_WITH_EGRESS, // プライベートサブネットを使用（VPCエンドポイントアクセス用）
+          assignPublicIp: false
+        }
+      : {
+          subnetType: ec2.SubnetType.PUBLIC, // フォールバック：パブリックサブネット（minimal構成用）
+          assignPublicIp: true
+        };
+
+    console.log(`🔧 ECS task network configuration: ${hasPrivateSubnets ? 'Private subnets with VPC endpoints' : 'Public subnets (minimal cost)'}`);
+
     // ECS Fargateサービスを作成
     this.service = new ecs.FargateService(this, 'BackendService', {
       cluster: this.cluster,
       taskDefinition: taskDefinition,
       serviceName: createEcsServiceName(this.projectName, environment),
       desiredCount: finalDesiredCount,
-      assignPublicIp: true, // 一時的にすべての環境でパブリックIP割り当て
+      assignPublicIp: subnetConfig.assignPublicIp,
       vpcSubnets: {
-        subnetType: ec2.SubnetType.PUBLIC, // 一時的にすべての環境でパブリックサブネット使用
+        subnetType: subnetConfig.subnetType,
       },
+      securityGroups: [ecsTaskSecurityGroup], // セキュリティグループを適用
       enableExecuteCommand: true,
       minHealthyPercent: 50, // Keep some instances healthy during deployment
       maxHealthyPercent: 200, // Allow scaling during deployment
