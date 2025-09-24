@@ -346,7 +346,7 @@ export class BackendStack extends cdk.Stack {
           assignPublicIp: true
         };
 
-    console.log(`🔧 ECS task network configuration: ${hasPrivateSubnets ? 'Private subnets with VPC endpoints' : 'Public subnets (minimal cost)'}`);
+    console.log(`🔧 ECS service network configuration: ${hasPrivateSubnets ? 'Private subnets with VPC endpoints' : 'Public subnets (minimal cost)'}`);
 
     // ECS Fargateサービスを作成
     this.service = new ecs.FargateService(this, 'BackendService', {
@@ -443,6 +443,12 @@ export class BackendStack extends cdk.Stack {
       value: hasDatabaseConfig ? 'ENABLED' : 'DISABLED',
       description: 'Database configuration status',
       exportName: `${this.stackName}-DatabaseMode`,
+    });
+
+    new cdk.CfnOutput(this, 'EcsTaskSecurityGroupId', {
+      value: ecsTaskSecurityGroup.securityGroupId,
+      description: 'Security Group ID for ECS tasks (includes Secrets Manager access)',
+      exportName: `${this.stackName}-EcsTaskSecurityGroupId`,
     });
 
     if (props.domainName) {

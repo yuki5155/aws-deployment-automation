@@ -362,6 +362,12 @@ jobs:
             --output text)
           ASSIGN_PUBLIC_IP="ENABLED"
           
+          # ECSタスク用セキュリティグループIDを取得（Secrets Managerアクセス用）
+          SECURITY_GROUP_ID=$(aws cloudformation describe-stacks \
+            --stack-name "$STACK_NAME" \
+            --query 'Stacks[0].Outputs[?OutputKey==`EcsTaskSecurityGroupId`].OutputValue' \
+            --output text)
+          
           echo "🔧 Using public subnets for all environments (temporary fix for Secrets Manager connectivity)"
           
           # カンマ区切りを配列に変換
@@ -370,6 +376,7 @@ jobs:
           
           echo "🚀 Running migrations..."
           echo "   Subnet: $FIRST_SUBNET"
+          echo "   Security Group: $SECURITY_GROUP_ID"
           echo "   Public IP: $ASSIGN_PUBLIC_IP"
           
           # マイグレーションタスクを実行
@@ -377,7 +384,7 @@ jobs:
             --cluster $CLUSTER_NAME \
             --task-definition $MIGRATION_TASK_DEF \
             --launch-type FARGATE \
-            --network-configuration "awsvpcConfiguration={subnets=[$FIRST_SUBNET],assignPublicIp=$ASSIGN_PUBLIC_IP}" \
+            --network-configuration "awsvpcConfiguration={subnets=[$FIRST_SUBNET],securityGroups=[$SECURITY_GROUP_ID],assignPublicIp=$ASSIGN_PUBLIC_IP}" \
             --query 'tasks[0].taskArn' \
             --output text)
           

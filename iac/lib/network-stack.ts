@@ -151,7 +151,9 @@ export class NetworkStack extends cdk.Stack {
       ? { subnetType: ec2.SubnetType.PRIVATE_WITH_EGRESS }
       : { subnetType: ec2.SubnetType.PUBLIC };
 
-    // Secrets Manager VPCエンドポイントを作成
+    // 必要なVPCエンドポイントを作成
+    
+    // Secrets Manager VPCエンドポイント
     this.vpc.addInterfaceEndpoint('SecretsManagerEndpoint', {
       service: ec2.InterfaceVpcEndpointAwsService.SECRETS_MANAGER,
       subnets: subnetSelection,
@@ -159,6 +161,38 @@ export class NetworkStack extends cdk.Stack {
       privateDnsEnabled: true,
     });
 
-    console.log(`✅ VPC Endpoints created for Secrets Manager in ${hasPrivateSubnets ? 'private' : 'public'} subnets`);
+    // ECR Docker Registry VPCエンドポイント（コンテナイメージ取得用）
+    this.vpc.addInterfaceEndpoint('EcrDockerEndpoint', {
+      service: ec2.InterfaceVpcEndpointAwsService.ECR_DOCKER,
+      subnets: subnetSelection,
+      securityGroups: [vpcEndpointSecurityGroup],
+      privateDnsEnabled: true,
+    });
+
+    // ECR API VPCエンドポイント（認証情報取得用）
+    this.vpc.addInterfaceEndpoint('EcrApiEndpoint', {
+      service: ec2.InterfaceVpcEndpointAwsService.ECR,
+      subnets: subnetSelection,
+      securityGroups: [vpcEndpointSecurityGroup],
+      privateDnsEnabled: true,
+    });
+
+    // CloudWatch Logs VPCエンドポイント（ログ送信用）
+    this.vpc.addInterfaceEndpoint('CloudWatchLogsEndpoint', {
+      service: ec2.InterfaceVpcEndpointAwsService.CLOUDWATCH_LOGS,
+      subnets: subnetSelection,
+      securityGroups: [vpcEndpointSecurityGroup],
+      privateDnsEnabled: true,
+    });
+
+    // S3 Gateway エンドポイント（ECRがS3を使用するため）
+    this.vpc.addGatewayEndpoint('S3Endpoint', {
+      service: ec2.GatewayVpcEndpointAwsService.S3,
+      subnets: hasPrivateSubnets 
+        ? [{ subnetType: ec2.SubnetType.PRIVATE_WITH_EGRESS }]
+        : [{ subnetType: ec2.SubnetType.PUBLIC }],
+    });
+
+    console.log(`✅ VPC Endpoints created (Secrets Manager, ECR, CloudWatch, S3) in ${hasPrivateSubnets ? 'private' : 'public'} subnets`);
   }
 } 
