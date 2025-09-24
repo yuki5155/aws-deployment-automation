@@ -533,24 +533,17 @@ export class BackendStack extends cdk.Stack {
       let secretMethod = 'unknown';
       
       try {
-        // 方法1: Database Stackから直接Export/Importする（最も確実）
-        const secretArn = cdk.Fn.importValue(`${dbStackName}-SecretArn`);
-        databaseSecret = secretsmanager.Secret.fromSecretCompleteArn(this, 'DatabaseSecret', secretArn);
-        secretMethod = 'exported-arn';
-        console.log(`✅ Using exported secret ARN from database stack`);
-      } catch (exportError) {
+        // 方法1: 名前ベースの検索（RDS自動生成パターン - 最も確実で柔軟）
+        databaseSecret = secretsmanager.Secret.fromSecretNameV2(
+          this, 
+          'DatabaseSecret',
+          `rds-db-credentials/${this.projectName}-${environment}-db-cluster`
+        );
+        secretMethod = 'name-lookup';
+        console.log(`✅ Using name-based secret lookup (no exports required)`);
+      } catch (nameError) {
         try {
-          // 方法2: 名前ベースの検索（RDS自動生成パターン）
-          console.log(`⚠️ Could not import secret ARN, trying name-based lookup...`);
-          databaseSecret = secretsmanager.Secret.fromSecretNameV2(
-            this, 
-            'DatabaseSecret',
-            `rds-db-credentials/${this.projectName}-${environment}-db-cluster`
-          );
-          secretMethod = 'name-lookup';
-          console.log(`✅ Using name-based secret lookup`);
-        } catch (nameError) {
-          // 方法3: パターンマッチング（最も柔軟）
+          // 方法2: パターンマッチング（より広範な検索）
           console.log(`⚠️ Name-based lookup failed, trying partial ARN pattern...`);
           databaseSecret = secretsmanager.Secret.fromSecretPartialArn(
             this, 
@@ -559,6 +552,16 @@ export class BackendStack extends cdk.Stack {
           );
           secretMethod = 'partial-arn';
           console.log(`✅ Using partial ARN pattern matching`);
+        } catch (partialError) {
+          // 方法3: より柔軟なパターン（プロジェクト名のバリエーション対応）
+          console.log(`⚠️ Standard patterns failed, trying flexible pattern...`);
+          databaseSecret = secretsmanager.Secret.fromSecretPartialArn(
+            this, 
+            'DatabaseSecret',
+            `arn:aws:secretsmanager:${this.region}:${this.account}:secret:rds-db-credentials/`
+          );
+          secretMethod = 'flexible-pattern';
+          console.log(`✅ Using flexible pattern matching`);
         }
       }
       
