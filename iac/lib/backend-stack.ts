@@ -522,6 +522,13 @@ export class BackendStack extends cdk.Stack {
   } {
     const dbStackName = databaseStackName || `${this.projectName}-${environment}-DatabaseStack`;
     
+    // Context でDatabase設定をスキップするオプション
+    const skipDatabase = this.node.tryGetContext('skipDatabase') === 'true';
+    if (skipDatabase) {
+      console.log(`⏭️ Skipping database configuration (skipDatabase=true)`);
+      return {};
+    }
+    
     try {
       // AWS SDK via CloudFormationでStack Outputsを取得
       const stackOutputsLookup = new customresources.AwsCustomResource(this, 'DatabaseStackOutputs', {
@@ -577,11 +584,12 @@ export class BackendStack extends cdk.Stack {
         ])
       });
 
-      // Exportsからすべての必要な情報を取得
-      const clusterEndpoint = exportsLookup.getResponseField(`Exports.#[Name=='${dbStackName}-ClusterEndpoint'].Value`);
-      const clusterPort = exportsLookup.getResponseField(`Exports.#[Name=='${dbStackName}-ClusterPort'].Value`);
-      const databaseName = exportsLookup.getResponseField(`Exports.#[Name=='${dbStackName}-DatabaseName'].Value`);
-      const secretArn = exportsLookup.getResponseField(`Exports.#[Name=='${dbStackName}-SecretArn'].Value`);
+      // より確実な検索方法を使用
+      const exportPrefix = `${dbStackName}-`;
+      const clusterEndpoint = exportsLookup.getResponseField(`Exports[?starts_with(Name, '${exportPrefix}') && ends_with(Name, 'ClusterEndpoint')].Value | [0]`);
+      const clusterPort = exportsLookup.getResponseField(`Exports[?starts_with(Name, '${exportPrefix}') && ends_with(Name, 'ClusterPort')].Value | [0]`);
+      const databaseName = exportsLookup.getResponseField(`Exports[?starts_with(Name, '${exportPrefix}') && ends_with(Name, 'DatabaseName')].Value | [0]`);
+      const secretArn = exportsLookup.getResponseField(`Exports[?starts_with(Name, '${exportPrefix}') && ends_with(Name, 'SecretArn')].Value | [0]`);
       
       const databaseSecret = secretsmanager.Secret.fromSecretCompleteArn(
         this, 
