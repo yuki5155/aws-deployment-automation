@@ -552,37 +552,36 @@ export class BackendStack extends cdk.Stack {
         ])
       });
 
-      // Stack OutputsからRDSクラスター情報を検索して取得
-      const clusterLookup = new customresources.AwsCustomResource(this, 'RdsClusterFromOutputs', {
+      // CloudFormation Exportsから直接データベース情報を取得
+      const exportsLookup = new customresources.AwsCustomResource(this, 'DatabaseExportsLookup', {
         onCreate: {
-          service: 'RDS',
-          action: 'describeDBClusters',
-          parameters: {
-            DBClusterIdentifier: stackOutputsLookup.getResponseField('Stacks.0.Outputs.0.OutputValue') // ClusterIdentifier
-          },
-          physicalResourceId: customresources.PhysicalResourceId.of('rds-cluster-from-outputs')
+          service: 'CloudFormation',
+          action: 'listExports',
+          parameters: {},
+          physicalResourceId: customresources.PhysicalResourceId.of('database-exports-lookup')
         },
         onUpdate: {
-          service: 'RDS',
-          action: 'describeDBClusters',
-          parameters: {
-            DBClusterIdentifier: stackOutputsLookup.getResponseField('Stacks.0.Outputs.0.OutputValue')
-          },
-          physicalResourceId: customresources.PhysicalResourceId.of('rds-cluster-from-outputs')
+          service: 'CloudFormation',
+          action: 'listExports',
+          parameters: {},
+          physicalResourceId: customresources.PhysicalResourceId.of('database-exports-lookup')
         },
         policy: customresources.AwsCustomResourcePolicy.fromStatements([
           new iam.PolicyStatement({
             effect: iam.Effect.ALLOW,
             actions: [
-              'rds:DescribeDBClusters'
+              'cloudformation:ListExports'
             ],
             resources: ['*']
           })
         ])
       });
 
-      // RDSクラスターからシークレットARNを取得
-      const secretArn = clusterLookup.getResponseField('DBClusters.0.MasterUserSecret.SecretArn');
+      // Exportsからすべての必要な情報を取得
+      const clusterEndpoint = exportsLookup.getResponseField(`Exports.#[Name=='${dbStackName}-ClusterEndpoint'].Value`);
+      const clusterPort = exportsLookup.getResponseField(`Exports.#[Name=='${dbStackName}-ClusterPort'].Value`);
+      const databaseName = exportsLookup.getResponseField(`Exports.#[Name=='${dbStackName}-DatabaseName'].Value`);
+      const secretArn = exportsLookup.getResponseField(`Exports.#[Name=='${dbStackName}-SecretArn'].Value`);
       
       const databaseSecret = secretsmanager.Secret.fromSecretCompleteArn(
         this, 
@@ -590,17 +589,13 @@ export class BackendStack extends cdk.Stack {
         secretArn
       );
       
-      // Stack Outputsから接続情報を取得
-      const clusterEndpoint = clusterLookup.getResponseField('DBClusters.0.Endpoint');
-      const clusterPort = clusterLookup.getResponseField('DBClusters.0.Port');
-      
       console.log(`✅ Database configuration retrieved from stack outputs via SDK: ${dbStackName}`);
       
       return {
         environmentVariables: {
           POSTGRES_HOST: clusterEndpoint,
           POSTGRES_PORT: clusterPort,
-          POSTGRES_DB: 'maindb',
+          POSTGRES_DB: databaseName,
         },
         secrets: {
           POSTGRES_USER: ecs.Secret.fromSecretsManager(databaseSecret, 'username'),
