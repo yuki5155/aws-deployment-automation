@@ -520,20 +520,32 @@ export class BackendStack extends cdk.Stack {
     environmentVariables?: Record<string, string>;
     secrets?: Record<string, ecs.Secret>;
   } {
-    // RDSスタックからの自動取得を試行
     const dbStackName = databaseStackName || `${this.projectName}-${environment}-DatabaseStack`;
     
     try {
-      // AWS SDKを使ってシークレットARNを動的に検索
+      // AWS SDKを使ってRDSシークレットを検索
       const secretLookup = new customresources.AwsCustomResource(this, 'DatabaseSecretLookup', {
-        onUpdate: {
+        onCreate: {
           service: 'SecretsManager',
           action: 'listSecrets',
           parameters: {
             Filters: [
               {
                 Key: 'name',
-                Values: [`rds-db-credentials/${this.projectName}-${environment}-db-cluster`]
+                Values: [`rds-db-credentials/`] // RDS auto-generated secrets
+              }
+            ]
+          },
+          physicalResourceId: customresources.PhysicalResourceId.of('database-secret-lookup')
+        },
+        onUpdate: {
+          service: 'SecretsManager', 
+          action: 'listSecrets',
+          parameters: {
+            Filters: [
+              {
+                Key: 'name', 
+                Values: [`rds-db-credentials/`]
               }
             ]
           },
@@ -546,34 +558,64 @@ export class BackendStack extends cdk.Stack {
               'secretsmanager:ListSecrets',
               'secretsmanager:DescribeSecret'
             ],
-            resources: ['*'] // ListSecrets requires * resource
+            resources: ['*']
           })
         ])
       });
 
-      // 検索結果からシークレットARNを取得
+      // RDSクラスター情報を検索
+      const rdsLookup = new customresources.AwsCustomResource(this, 'RdsClusterLookup', {
+        onCreate: {
+          service: 'RDS',
+          action: 'describeClusters',
+          parameters: {},
+          physicalResourceId: customresources.PhysicalResourceId.of('rds-cluster-lookup')
+        },
+        onUpdate: {
+          service: 'RDS',
+          action: 'describeClusters', 
+          parameters: {},
+          physicalResourceId: customresources.PhysicalResourceId.of('rds-cluster-lookup')
+        },
+        policy: customresources.AwsCustomResourcePolicy.fromStatements([
+          new iam.PolicyStatement({
+            effect: iam.Effect.ALLOW,
+            actions: [
+              'rds:DescribeClusters'
+            ],
+            resources: ['*']
+          })
+        ])
+      });
+
+      // シークレットARNとクラスター情報を取得
       const secretArn = secretLookup.getResponseField('SecretList.0.ARN');
+      const clusterEndpoint = rdsLookup.getResponseField('Clusters.0.Endpoint');
+      const clusterPort = rdsLookup.getResponseField('Clusters.0.Port'); 
       
-      // シークレットを作成
       const databaseSecret = secretsmanager.Secret.fromSecretCompleteArn(
         this, 
         'DatabaseSecret',
         secretArn
       );
       
-      console.log(`✅ Database secret discovered via AWS SDK for cluster: ${this.projectName}-${environment}-db-cluster`);
+      console.log(`✅ Database configuration discovered via AWS SDK scanning`);
       
       return {
-        environmentVariables: {},
+        environmentVariables: {
+          POSTGRES_HOST: clusterEndpoint,
+          POSTGRES_PORT: clusterPort.toString(),
+          POSTGRES_DB: 'maindb', // Default RDS database name
+        },
         secrets: {
           POSTGRES_USER: ecs.Secret.fromSecretsManager(databaseSecret, 'username'),
           POSTGRES_PASSWORD: ecs.Secret.fromSecretsManager(databaseSecret, 'password'),
         },
       };
     } catch (error) {
-      console.warn(`⚠️ Could not discover database secret via SDK:`, error.message);
+      console.warn(`⚠️ Could not scan for database configuration:`, error.message);
       console.log(`ℹ️ Backend will be deployed without database configuration`);
-      console.log(`ℹ️ To use database: Deploy the database stack first, then redeploy the backend`);
+      console.log(`ℹ️ If database exists, check that RDS cluster and secrets are properly configured`);
       
       return {};
     }
