@@ -539,9 +539,16 @@ export class BackendStack extends cdk.Stack {
           },
           physicalResourceId: customresources.PhysicalResourceId.of('database-secret-lookup')
         },
-        policy: customresources.AwsCustomResourcePolicy.fromSdkCalls({
-          resources: [`arn:aws:secretsmanager:${this.region}:${this.account}:secret:*`]
-        })
+        policy: customresources.AwsCustomResourcePolicy.fromStatements([
+          new iam.PolicyStatement({
+            effect: iam.Effect.ALLOW,
+            actions: [
+              'secretsmanager:ListSecrets',
+              'secretsmanager:DescribeSecret'
+            ],
+            resources: ['*'] // ListSecrets requires * resource
+          })
+        ])
       });
 
       // 検索結果からシークレットARNを取得
