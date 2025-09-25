@@ -48,6 +48,7 @@ export class DatabaseStack extends cdk.Stack {
         subnetType: ec2.SubnetType.PRIVATE_WITH_EGRESS,
       },
       subnetGroupName: createResourceName(this.projectName, environment, 'db-subnet-group'),
+      removalPolicy: environment === 'prod' ? cdk.RemovalPolicy.RETAIN : cdk.RemovalPolicy.DESTROY,
     });
 
     // データベース用のセキュリティグループを作成
@@ -116,17 +117,6 @@ export class DatabaseStack extends cdk.Stack {
       exportName: `${this.stackName}-ClusterPort`,
     });
 
-    new cdk.CfnOutput(this, 'SecretArn', {
-      value: this.secret.secretArn,
-      description: 'Database credentials secret ARN',
-      exportName: `${this.stackName}-SecretArn`,
-    });
-
-    new cdk.CfnOutput(this, 'SecretName', {
-      value: this.secret.secretName,
-      description: 'Database credentials secret name',
-      exportName: `${this.stackName}-SecretName`,
-    });
 
     new cdk.CfnOutput(this, 'DatabaseName', {
       value: 'maindb',
@@ -138,6 +128,20 @@ export class DatabaseStack extends cdk.Stack {
       value: this.securityGroup.securityGroupId,
       description: 'Database security group ID',
       exportName: `${this.stackName}-SecurityGroupId`,
+    });
+
+    // シークレットARNを出力（Backend Stackから参照されるため）
+    new cdk.CfnOutput(this, 'SecretArn', {
+      value: this.secret.secretArn,
+      description: 'Aurora PostgreSQL credentials secret ARN',
+      exportName: `${this.stackName}-SecretArn`,
+    });
+
+    // クラスターARNを出力（RDS Data API アクセス用）
+    new cdk.CfnOutput(this, 'ClusterArn', {
+      value: this.cluster.clusterArn,
+      description: 'Aurora PostgreSQL cluster ARN for Data API access',
+      exportName: `${this.stackName}-ClusterArn`,
     });
 
     // タグを追加

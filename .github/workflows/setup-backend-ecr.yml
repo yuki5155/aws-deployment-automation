@@ -1,0 +1,123 @@
+# 初回セットアップ専用ワークフロー
+# BackendStackをECRリポジトリのみ作成モードでデプロイします
+# 通常の開発では「Deploy Backend Stack」ワークフローを使用してください
+
+name: Setup Backend ECR
+
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: 'Environment to setup ECR for'
+        required: true
+        default: 'dev'
+        type: choice
+        options:
+          - dev
+          - stg
+          - prod
+  # Push triggers disabled - ECR setup is for one-time use only
+  # Use manual workflow dispatch to avoid conflicts with ECS deployments
+
+env:
+  AWS_REGION: ${{ secrets.AWS_REGION }}
+  ROOT_DOMAIN: ${{ secrets.ROOT_DOMAIN }}
+  PROJECT_NAME: ${{ secrets.PROJECT_NAME }}
+
+jobs:
+  # BackendStackをECRリポジトリのみ作成モードでデプロイ
+  deploy-ecr-only:
+    name: Deploy Backend Stack (ECR Only)
+    runs-on: ubuntu-latest
+    environment: ${{ github.event.inputs.environment == 'prod' && 'production' || 'staging' }}
+    
+    permissions:
+      id-token: write
+      contents: read
+    
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+      
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '18'
+          cache: 'npm'
+          cache-dependency-path: 'iac/package-lock.json'
+      
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_TO_ASSUME }}
+          aws-region: ${{ secrets.AWS_REGION }}
+          role-session-name: GitHubActions-Backend-ECR-Setup-${{ github.event.inputs.environment }}
+      
+      - name: Install dependencies
+        run: |
+          cd iac
+          npm ci
+      
+      - name: CDK Bootstrap (if needed)
+        run: |
+          cd iac
+          echo "=== Checking CDK Bootstrap ==="
+          if ! aws cloudformation describe-stacks --stack-name CDKToolkit >/dev/null 2>&1; then
+            echo "🚀 Bootstrapping CDK..."
+            npx cdk bootstrap aws://$(aws sts get-caller-identity --query Account --output text)/${{ secrets.AWS_REGION }}
+          else
+            echo "✅ CDK already bootstrapped"
+          fi
+      
+      - name: Deploy Backend Stack (ECR Only)
+        run: |
+          cd iac
+          echo "=== Deploying Backend Stack (ECR Repository Only) ==="
+          
+          CONTEXTS="--context environment=${{ github.event.inputs.environment }} --context costLevel=standard --context rootDomain=${{ secrets.ROOT_DOMAIN }} --context containerPort=8000 --context hasImages=false"
+          
+          echo "Context parameters: $CONTEXTS"
+          echo "🏗️ ECR-only mode: Will create ECR repository but skip ECS services"
+          
+          npx cdk deploy --app "npx ts-node bin/backend.ts" $CONTEXTS --require-approval never
+          
+          echo "✅ Backend Stack (ECR Only) deployed successfully"
+      
+
+  # 成功時の次のステップ案内
+  setup-complete:
+    name: Setup Complete
+    runs-on: ubuntu-latest
+    needs: [deploy-ecr-only]
+    if: success()
+    
+    steps:
+      - name: Show next steps
+        run: |
+          echo "## 🎉 ECR Repository Setup Completed Successfully!"
+          echo ""
+          echo "### 📦 Setup Results:"
+          echo "- Environment: ${{ github.event.inputs.environment }}"
+          echo "- ECR Repository created successfully"
+          echo "- Check CloudFormation outputs for RepositoryUri"
+          echo ""
+          echo "### 🚀 Next Steps for Development:"
+          echo "1. **Deploy Full Backend Infrastructure**: Use 'Deploy Backend Stack' workflow"
+          echo "   - Environment: ${{ github.event.inputs.environment }}"
+          echo "   - Action: deploy"
+          echo "   - This will build image, push to ECR, and create ECS infrastructure"
+          echo ""
+          echo "2. **Future Updates**: Use 'Deploy Backend Stack' for all updates"
+          echo "   - Handles image building, pushing, and deployment automatically"
+          echo "   - update_only=true for service updates only"
+          echo ""
+          echo "### ✅ What this workflow accomplished:"
+          echo "- Deployed Backend Stack with ECR repository only (hasImages=false)"
+          echo "- ECR repository created and ready to receive images"
+          echo "- Repository URI available in CloudFormation stack outputs"
+          echo ""
+          echo "### ⚠️ Important:"
+          echo "- This 'Setup Backend ECR' workflow is for INITIAL SETUP ONLY"
+          echo "- Run it ONCE per environment to create the ECR repository via CDK"
+          echo "- All image building and full deployments use 'Deploy Backend Stack'"

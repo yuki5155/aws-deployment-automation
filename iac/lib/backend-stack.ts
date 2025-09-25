@@ -10,6 +10,8 @@ import * as route53 from 'aws-cdk-lib/aws-route53';
 import * as route53targets from 'aws-cdk-lib/aws-route53-targets';
 import * as secretsmanager from 'aws-cdk-lib/aws-secretsmanager';
 import { Construct } from 'constructs';
+
+// StackOutputResolver custom resource removed - using standard CDK import/export instead
 import { STACK_TYPES, createEcrRepositoryName, createEcsClusterName, createEcsServiceName, createEcsTaskDefinitionName, createLogGroupName, createVpcLookupTags } from './config/constants';
 import { getCorsEnvironmentConfig } from './utils/cors-utils';
 import { extractRootDomain } from './utils/domain-utils';
@@ -94,7 +96,14 @@ export class BackendStack extends cdk.Stack {
         description: 'Quick start command (run from project root)',
       });
 
-      // ECRのみの場合はここで終了
+      // ECRのみの場合は基本リソースのみ作成
+      // CloudWatchログループを作成（スタックがスキップされないため）
+      const logGroup = new logs.LogGroup(this, 'BackendLogGroup', {
+        logGroupName: createLogGroupName(this.projectName, environment),
+        retention: logs.RetentionDays.ONE_WEEK,
+        removalPolicy: cdk.RemovalPolicy.DESTROY,
+      });
+      
       return;
     }
 
@@ -107,6 +116,20 @@ export class BackendStack extends cdk.Stack {
 
     // VPCを既存のものから取得（NetworkStackで作成されたものを想定）
     const vpc = this.getVpc(environment);
+
+    // ECSタスク用のセキュリティグループを作成
+    const ecsTaskSecurityGroup = new ec2.SecurityGroup(this, 'EcsTaskSecurityGroup', {
+      vpc: vpc,
+      description: 'Security group for ECS tasks',
+      allowAllOutbound: true, // Secrets Manager, ECR, CloudWatch Logs へのアクセス用
+    });
+
+    // ALBからECSタスクへのアクセスを許可
+    ecsTaskSecurityGroup.addIngressRule(
+      ec2.Peer.anyIpv4(),
+      ec2.Port.tcp(containerPort),
+      'Allow ALB access to ECS tasks'
+    );
 
     // ECSクラスターを作成
     this.cluster = new ecs.Cluster(this, 'BackendCluster', {
@@ -128,7 +151,7 @@ export class BackendStack extends cdk.Stack {
       description: 'Task role for backend ECS service',
     });
 
-    // Secret Manager読み取り権限を追加
+    // Secret Manager読み取り権限を追加（RDS自動生成シークレット用）
     taskRole.addToPolicy(new iam.PolicyStatement({
       effect: iam.Effect.ALLOW,
       actions: [
@@ -136,22 +159,120 @@ export class BackendStack extends cdk.Stack {
         'secretsmanager:DescribeSecret'
       ],
       resources: [
-        `arn:aws:secretsmanager:${this.region}:${this.account}:secret:${this.projectName}-${environment}-*`
+        // RDS自動生成シークレット（通常のパターン）
+        `arn:aws:secretsmanager:${this.region}:${this.account}:secret:rds-db-credentials/*`,
+        // プロジェクト固有のシークレット
+        `arn:aws:secretsmanager:${this.region}:${this.account}:secret:${this.projectName}-${environment}-*`,
+        // CDKが生成するシークレット（より広範なパターン）
+        `arn:aws:secretsmanager:${this.region}:${this.account}:secret:${this.projectName}*`,
+        // 実際のシークレットARNパターンも追加
+        `arn:aws:secretsmanager:${this.region}:${this.account}:secret:*DatabaseStack*`,
       ],
     }));
 
-    // タスク定義を作成
+    // RDS Data API permissions will be added later when database config is available
+
+    // ECSタスク実行ロールを作成（Secrets Manager用）
+    const executionRole = new iam.Role(this, 'BackendExecutionRole', {
+      assumedBy: new iam.ServicePrincipal('ecs-tasks.amazonaws.com'),
+      description: 'Execution role for backend ECS tasks (for secrets and ECR access)',
+    });
+
+    // 基本的なECSタスク実行権限
+    executionRole.addManagedPolicy(
+      iam.ManagedPolicy.fromAwsManagedPolicyName('service-role/AmazonECSTaskExecutionRolePolicy')
+    );
+
+    // Secrets Manager読み取り権限（タスク実行ロール用）
+    executionRole.addToPolicy(new iam.PolicyStatement({
+      effect: iam.Effect.ALLOW,
+      actions: [
+        'secretsmanager:GetSecretValue',
+        'secretsmanager:DescribeSecret'
+      ],
+      resources: [
+        // すべてのシークレットへのアクセス（タスク実行時に必要）
+        `arn:aws:secretsmanager:${this.region}:${this.account}:secret:*`,
+      ],
+    }));
+
+    // RDS Data API permissions will be added later when database config is available
+
+    // アプリケーション用タスク定義を作成
     const taskDefinition = new ecs.FargateTaskDefinition(this, 'BackendTaskDefinition', {
       family: createEcsTaskDefinitionName(this.projectName, environment),
       cpu: cpu,
       memoryLimitMiB: memory,
       taskRole: taskRole,
+      executionRole: executionRole,
+    });
+
+    // マイグレーション専用タスク定義を作成
+    const migrationTaskDefinition = new ecs.FargateTaskDefinition(this, 'MigrationTaskDefinition', {
+      family: `${createEcsTaskDefinitionName(this.projectName, environment)}-migration`,
+      cpu: 256, // Minimal resources for migration
+      memoryLimitMiB: 512,
+      taskRole: taskRole,
+      executionRole: executionRole,
     });
 
     // データベース情報を取得（データベーススタックがデプロイされている場合）
     const databaseConfig = this.getDatabaseConfig(environment, props.databaseStackName);
+    const hasDatabaseConfig = databaseConfig.environmentVariables && Object.keys(databaseConfig.environmentVariables).length > 0;
 
-    // コンテナを追加
+    // RDS Data API permissions を設定（データベースが利用可能な場合のみ）
+    if (hasDatabaseConfig && databaseConfig.clusterArn) {
+      console.log(`✅ Configuring RDS Data API permissions for cluster: ${databaseConfig.clusterArn}`);
+      
+      // Use actual cluster ARN for more secure IAM policies
+      const rdsDataApiResources = [databaseConfig.clusterArn];
+      
+      // Update the IAM policies to use the actual cluster ARN
+      this.updateRdsDataApiPermissions(taskRole, executionRole, rdsDataApiResources);
+    } else {
+      console.log(`ℹ️ Database not configured - skipping RDS Data API permissions`);
+    }
+
+    // マイグレーション専用コンテナを追加（データベースがある場合のみ）
+    let migrationContainer;
+    if (hasDatabaseConfig) {
+      migrationContainer = migrationTaskDefinition.addContainer('migration-container', {
+        image: ecs.ContainerImage.fromEcrRepository(this.ecrRepository, imageTag),
+        containerName: 'migration-runner',
+        logging: ecs.LogDrivers.awsLogs({
+          streamPrefix: 'migration',
+          logGroup: logGroup,
+        }),
+        environment: {
+          ENV: environment,
+          // データベース接続情報
+          ...(databaseConfig.environmentVariables || {}),
+        },
+        secrets: databaseConfig.secrets,
+        // Migration-only command
+        command: ['python', 'scripts/migrate_only.py'],
+      });
+      console.log(`✅ Migration task configured for database`);
+    } else {
+      // No database - create dummy migration container that just exits successfully
+      migrationContainer = migrationTaskDefinition.addContainer('no-migration-container', {
+        image: ecs.ContainerImage.fromEcrRepository(this.ecrRepository, imageTag),
+        containerName: 'no-migration-runner',
+        logging: ecs.LogDrivers.awsLogs({
+          streamPrefix: 'no-migration',
+          logGroup: logGroup,
+        }),
+        environment: {
+          ENV: environment,
+          NO_DATABASE_MODE: 'true',
+        },
+        // No-op command for no database scenarios
+        command: ['sh', '-c', 'echo "✅ No database configured - skipping migrations" && exit 0'],
+      });
+      console.log(`ℹ️ No database detected - migration task will be no-op`);
+    }
+
+    // アプリケーション用コンテナを追加
     const container = taskDefinition.addContainer('backend-container', {
       image: ecs.ContainerImage.fromEcrRepository(this.ecrRepository, imageTag),
       containerName: 'fastapi-backend',
@@ -162,18 +283,22 @@ export class BackendStack extends cdk.Stack {
       environment: {
         ENV: environment,
         PORT: containerPort.toString(),
+        SKIP_MIGRATIONS: 'true', // Skip migrations in app container
+        DEPLOYMENT_TIMESTAMP: new Date().toISOString(), // Track deployment time
         // CORS設定（ドメインベース）
         ...this.buildCorsEnvironmentConfig(environment, props.domainName),
         // データベース接続情報
         ...(databaseConfig.environmentVariables || {}),
       },
       secrets: databaseConfig.secrets,
+      // Direct uvicorn command - no migration startup
+      command: ['uvicorn', 'app.main:app', '--host', '0.0.0.0', '--port', containerPort.toString()],
       healthCheck: {
-        command: ['CMD-SHELL', `curl -f http://localhost:${containerPort}/health || exit 1`],
+        command: ['CMD-SHELL', `curl -f http://localhost:${containerPort}/health/ready || exit 1`],
         interval: cdk.Duration.seconds(30),
-        timeout: cdk.Duration.seconds(5),
-        retries: 1, // より寛容に設定
-        startPeriod: cdk.Duration.seconds(120), // 起動時間を長く
+        timeout: cdk.Duration.seconds(5), // Simple check - faster timeout
+        retries: 3, // More retries for stability
+        startPeriod: cdk.Duration.seconds(90), // Reasonable startup time
       },
     });
 
@@ -198,16 +323,30 @@ export class BackendStack extends cdk.Stack {
       targetGroupName: `${this.projectName}-${environment}-backend-tg`,
       healthCheck: {
         enabled: true,
-        path: '/health',
+        path: '/health/ready', // Simple endpoint without DB checks
         protocol: elbv2.Protocol.HTTP,
         port: containerPort.toString(),
         healthyThresholdCount: 2,
-        unhealthyThresholdCount: 5,
-        timeout: cdk.Duration.seconds(30),
-        interval: cdk.Duration.seconds(60),
+        unhealthyThresholdCount: 3, // Faster failure detection
+        timeout: cdk.Duration.seconds(10), // Reduced timeout for simple check
+        interval: cdk.Duration.seconds(30), // Regular checks
         healthyHttpCodes: '200',
       },
     });
+
+    // サブネット設定を環境に応じて決定
+    const hasPrivateSubnets = vpc.privateSubnets.length > 0;
+    const subnetConfig = hasPrivateSubnets 
+      ? {
+          subnetType: ec2.SubnetType.PRIVATE_WITH_EGRESS, // プライベートサブネットを使用（VPCエンドポイントアクセス用）
+          assignPublicIp: false
+        }
+      : {
+          subnetType: ec2.SubnetType.PUBLIC, // フォールバック：パブリックサブネット（minimal構成用）
+          assignPublicIp: true
+        };
+
+    console.log(`🔧 ECS service network configuration: ${hasPrivateSubnets ? 'Private subnets with VPC endpoints' : 'Public subnets (minimal cost)'}`);
 
     // ECS Fargateサービスを作成
     this.service = new ecs.FargateService(this, 'BackendService', {
@@ -215,17 +354,16 @@ export class BackendStack extends cdk.Stack {
       taskDefinition: taskDefinition,
       serviceName: createEcsServiceName(this.projectName, environment),
       desiredCount: finalDesiredCount,
-      assignPublicIp: environment === 'dev', // 開発環境のみパブリックIP割り当て（コスト削減）
+      assignPublicIp: subnetConfig.assignPublicIp,
       vpcSubnets: {
-        subnetType: environment === 'dev' 
-          ? ec2.SubnetType.PUBLIC 
-          : ec2.SubnetType.PRIVATE_WITH_EGRESS,
+        subnetType: subnetConfig.subnetType,
       },
+      securityGroups: [ecsTaskSecurityGroup], // セキュリティグループを適用
       enableExecuteCommand: true,
-      minHealthyPercent: 0,
-      maxHealthyPercent: 100,
-      circuitBreaker: { rollback: false },
-      healthCheckGracePeriod: cdk.Duration.seconds(120),
+      minHealthyPercent: 50, // Keep some instances healthy during deployment
+      maxHealthyPercent: 200, // Allow scaling during deployment
+      circuitBreaker: { rollback: true }, // Enable automatic rollback
+      healthCheckGracePeriod: cdk.Duration.seconds(180), // Increased grace period for DB startup
     });
 
     // サービスをターゲットグループに関連付け
@@ -295,6 +433,24 @@ export class BackendStack extends cdk.Stack {
       description: 'ECS Service Name',
     });
 
+    new cdk.CfnOutput(this, 'MigrationTaskDefinitionArn', {
+      value: migrationTaskDefinition.taskDefinitionArn,
+      description: hasDatabaseConfig ? 'Migration Task Definition ARN (Database mode)' : 'Migration Task Definition ARN (No-database mode)',
+      exportName: `${this.stackName}-MigrationTaskDefinition`,
+    });
+
+    new cdk.CfnOutput(this, 'DatabaseMode', {
+      value: hasDatabaseConfig ? 'ENABLED' : 'DISABLED',
+      description: 'Database configuration status',
+      exportName: `${this.stackName}-DatabaseMode`,
+    });
+
+    new cdk.CfnOutput(this, 'EcsTaskSecurityGroupId', {
+      value: ecsTaskSecurityGroup.securityGroupId,
+      description: 'Security Group ID for ECS tasks (includes Secrets Manager access)',
+      exportName: `${this.stackName}-EcsTaskSecurityGroupId`,
+    });
+
     if (props.domainName) {
       new cdk.CfnOutput(this, 'BackendUrl', {
         value: `https://${props.domainName}`,
@@ -304,45 +460,21 @@ export class BackendStack extends cdk.Stack {
   }
 
   private createOrGetRepository(repositoryName: string): { repository: ecr.IRepository; isNewRepository: boolean } {
-    // GitHub Actionsから既存スタックの存在状況を取得
-    const stackExists = this.node.tryGetContext('stackExists');
-    const forceRecreate = this.node.tryGetContext('forceRecreateRepository');
-    
-    // デバッグ情報を出力
-    console.log(`🔍 Stack existence check: stackExists=${stackExists}`);
-    console.log(`🔍 Force recreate flag: forceRecreate=${forceRecreate}`);
-    
-    if (stackExists === 'true' && forceRecreate !== 'true') {
-      // 既存スタックがある場合、既存のリポジトリを使用
-      const existingRepository = ecr.Repository.fromRepositoryName(this, 'ExistingRepository', repositoryName);
-      console.log(`✅ Using existing repository from stack: ${repositoryName}`);
-      
-      // 既存リポジトリを使用する場合、イメージの存在も確認
-      const hasImages = this.node.tryGetContext('hasImages');
-      if (hasImages !== 'true') {
-        console.log(`⚠️ WARNING: Using existing repository but image existence not confirmed`);
-        console.log(`ℹ️ This may cause ECS deployment failures`);
-      }
-      
-      return { repository: existingRepository, isNewRepository: false };
-    } else {
-      // 新規作成（初回デプロイまたは強制再作成）
-      if (forceRecreate === 'true') {
-        console.log(`🔄 Force recreate requested: ${repositoryName}`);
-      } else {
-        console.log(`🆕 First deployment - creating new repository: ${repositoryName}`);
-      }
-      return this.createNewRepository(repositoryName);
-    }
+    // ECRリポジトリは常に新規作成（CloudFormationリソースとして管理するため）
+    // 既存リポジトリがある場合、CDK deployは自動的に既存を使用する
+    console.log(`🏗️ Creating ECR repository as CloudFormation resource: ${repositoryName}`);
+    return this.createNewRepository(repositoryName);
   }
 
 
 
   private createNewRepository(repositoryName: string): { repository: ecr.IRepository; isNewRepository: boolean } {
+    const environment = this.node.tryGetContext('environment') || 'dev';
+    
     const newRepository = new ecr.Repository(this, 'BackendRepository', {
       repositoryName: repositoryName,
-      removalPolicy: cdk.RemovalPolicy.DESTROY,
-      autoDeleteImages: true, // CloudFormation削除時にイメージも自動削除
+      removalPolicy: cdk.RemovalPolicy.DESTROY, // 全環境で削除
+      autoDeleteImages: true, // 全環境で自動削除
       imageScanOnPush: true,
       lifecycleRules: [
         {
@@ -440,21 +572,32 @@ export class BackendStack extends cdk.Stack {
   private getDatabaseConfig(environment: string, databaseStackName?: string): {
     environmentVariables?: Record<string, string>;
     secrets?: Record<string, ecs.Secret>;
+    clusterArn?: string;
   } {
-    // RDSスタックからの自動取得を試行
     const dbStackName = databaseStackName || `${this.projectName}-${environment}-DatabaseStack`;
     
+    // Context でDatabase設定をスキップするオプション
+    const skipDatabase = this.node.tryGetContext('skipDatabase') === 'true';
+    if (skipDatabase) {
+      console.log(`⏭️ Skipping database configuration (skipDatabase=true)`);
+      return {};
+    }
+    
     try {
-      // データベースStackからエクスポートされた値を取得
+      // CDKの標準的なimport機能を使用してDatabase情報を取得
       const clusterEndpoint = cdk.Fn.importValue(`${dbStackName}-ClusterEndpoint`);
       const clusterPort = cdk.Fn.importValue(`${dbStackName}-ClusterPort`);
       const databaseName = cdk.Fn.importValue(`${dbStackName}-DatabaseName`);
       const secretArn = cdk.Fn.importValue(`${dbStackName}-SecretArn`);
+      const clusterArn = cdk.Fn.importValue(`${dbStackName}-ClusterArn`);
       
-      // Secret Managerからシークレットを取得
-      const databaseSecret = secretsmanager.Secret.fromSecretCompleteArn(this, 'DatabaseSecret', secretArn);
+      const databaseSecret = secretsmanager.Secret.fromSecretCompleteArn(
+        this, 
+        'DatabaseSecret',
+        secretArn
+      );
       
-      console.log(`✅ Database configuration imported from Aurora Serverless stack: ${dbStackName}`);
+      console.log(`✅ Database configuration retrieved from stack exports: ${dbStackName}`);
       
       return {
         environmentVariables: {
@@ -466,13 +609,44 @@ export class BackendStack extends cdk.Stack {
           POSTGRES_USER: ecs.Secret.fromSecretsManager(databaseSecret, 'username'),
           POSTGRES_PASSWORD: ecs.Secret.fromSecretsManager(databaseSecret, 'password'),
         },
+        clusterArn: clusterArn,
       };
     } catch (error) {
-      console.warn(`⚠️ Could not import database configuration from ${dbStackName}:`, error.message);
+      console.warn(`⚠️ Could not retrieve database configuration from stack exports:`, error.message);
       console.log(`ℹ️ Backend will be deployed without database configuration`);
-      console.log(`ℹ️ To use database: Deploy the database stack first, then redeploy the backend`);
+      console.log(`ℹ️ Make sure database stack ${dbStackName} is deployed first`);
       
       return {};
     }
   }
+
+  /**
+   * RDS Data API 用のIAM権限を追加
+   */
+  private updateRdsDataApiPermissions(taskRole: iam.Role, executionRole: iam.Role, clusterArns: string[]): void {
+    const rdsDataApiActions = [
+      'rds-data:ExecuteStatement',
+      'rds-data:BatchExecuteStatement',
+      'rds-data:BeginTransaction',
+      'rds-data:CommitTransaction',
+      'rds-data:RollbackTransaction'
+    ];
+
+    // Task role に RDS Data API 権限を追加
+    taskRole.addToPolicy(new iam.PolicyStatement({
+      effect: iam.Effect.ALLOW,
+      actions: rdsDataApiActions,
+      resources: clusterArns,
+    }));
+
+    // Execution role に RDS Data API 権限を追加
+    executionRole.addToPolicy(new iam.PolicyStatement({
+      effect: iam.Effect.ALLOW,
+      actions: rdsDataApiActions,
+      resources: clusterArns,
+    }));
+
+    console.log(`✅ Added RDS Data API permissions for clusters: ${clusterArns.join(', ')}`);
+  }
+
 } 
