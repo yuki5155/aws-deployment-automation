@@ -212,6 +212,82 @@ def db_test():
         }
 
 
+@app.get("/db/users")
+async def get_users():
+    """
+    ユーザー一覧取得エンドポイント
+    """
+    try:
+        connection = get_psycopg_connection()
+        cursor = connection.cursor(row_factory=dict_row)
+        
+        # 全ユーザーを取得
+        cursor.execute("""
+            SELECT id, username, email, full_name, is_active, is_admin, created_at, updated_at 
+            FROM users 
+            ORDER BY created_at DESC
+        """)
+        users = cursor.fetchall()
+        
+        cursor.close()
+        connection.close()
+        
+        return {
+            "status": "success",
+            "message": "Users retrieved successfully",
+            "data": {
+                "users": users,
+                "total_count": len(users)
+            }
+        }
+    except Exception as e:
+        return {
+            "status": "error",
+            "message": f"Failed to retrieve users: {str(e)}",
+            "data": None
+        }
+
+
+@app.get("/db/users/{user_id}")
+async def get_user_by_id(user_id: int):
+    """
+    指定されたIDのユーザー取得エンドポイント
+    """
+    try:
+        connection = get_psycopg_connection()
+        cursor = connection.cursor(row_factory=dict_row)
+        
+        # 指定されたIDのユーザーを取得
+        cursor.execute("""
+            SELECT id, username, email, full_name, is_active, is_admin, created_at, updated_at 
+            FROM users 
+            WHERE id = %s
+        """, (user_id,))
+        user = cursor.fetchone()
+        
+        cursor.close()
+        connection.close()
+        
+        if user:
+            return {
+                "status": "success",
+                "message": "User retrieved successfully",
+                "data": user
+            }
+        else:
+            return {
+                "status": "error",
+                "message": f"User with ID {user_id} not found",
+                "data": None
+            }
+    except Exception as e:
+        return {
+            "status": "error",
+            "message": f"Failed to retrieve user: {str(e)}",
+            "data": None
+        }
+
+
 @app.post("/db/users")
 async def create_user(request: Request):
     """
@@ -221,6 +297,7 @@ async def create_user(request: Request):
         body = await request.json() if request.headers.get("content-type") == "application/json" else {}
         username = body.get("username")
         email = body.get("email")
+        full_name = body.get("full_name")
         
         if not username or not email:
             return {
@@ -233,10 +310,11 @@ async def create_user(request: Request):
         cursor = connection.cursor(row_factory=dict_row)
         
         # 新規ユーザーを挿入
-        cursor.execute(
-            "INSERT INTO users (username, email) VALUES (%s, %s) RETURNING id, username, email, created_at",
-            (username, email)
-        )
+        cursor.execute("""
+            INSERT INTO users (username, email, full_name) 
+            VALUES (%s, %s, %s) 
+            RETURNING id, username, email, full_name, is_active, is_admin, created_at, updated_at
+        """, (username, email, full_name))
         result = cursor.fetchone()
         
         connection.commit()
