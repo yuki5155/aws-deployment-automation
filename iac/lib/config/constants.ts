@@ -20,6 +20,7 @@
  */
 export const STACK_TYPES = {
   NETWORK: 'Network',
+  DATABASE: 'Database',
   BACKEND: 'Backend',
   FRONTEND: 'Frontend',
 } as const;

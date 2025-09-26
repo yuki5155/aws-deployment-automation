@@ -3,6 +3,7 @@
   "version": "0.1.0",
   "bin": {
     "network": "dist/bin/network.js",
+    "database": "dist/bin/database.js",
     "backend": "dist/bin/backend.js",
     "frontend": "dist/bin/frontend.js"
   },

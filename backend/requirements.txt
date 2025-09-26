@@ -67,3 +67,7 @@ uvicorn==0.34.2
 websockets==15.0.1
 xxhash==3.5.0
 zstandard==0.23.0
+# PostgreSQL support
+psycopg[binary]==3.2.3
+sqlalchemy==2.0.36
+alembic==1.14.0

@@ -1,0 +1,296 @@
+name: Deploy Database Stack
+
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: 'Deployment environment'
+        required: true
+        default: 'dev'
+        type: choice
+        options:
+          - dev
+          - staging
+          - prod
+      action:
+        description: 'Action to perform'
+        required: true
+        default: 'deploy'
+        type: choice
+        options:
+          - plan
+          - diff
+          - deploy
+          - destroy
+      minCapacity:
+        description: 'Minimum Aurora capacity (ACU)'
+        required: false
+        default: '0.5'
+        type: string
+      maxCapacity:
+        description: 'Maximum Aurora capacity (ACU)'
+        required: false
+        default: '2'
+        type: string
+      autoPauseMinutes:
+        description: 'Auto-pause time in minutes (0 for no pause)'
+        required: false
+        default: '60'
+        type: string
+
+env:
+  AWS_REGION: ${{ secrets.AWS_REGION }}
+  PROJECT_NAME: ${{ secrets.PROJECT_NAME }}
+
+permissions:
+  id-token: write
+  contents: read
+
+jobs:
+  deploy-database:
+    name: Database Stack ${{ github.event.inputs.action || 'deploy' }}
+    runs-on: ubuntu-latest
+    environment: ${{ github.event.inputs.environment == 'prod' && 'production' || 'staging' }}
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '18'
+          cache: 'npm'
+          cache-dependency-path: 'iac/package-lock.json'
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_TO_ASSUME }}
+          aws-region: ${{ secrets.AWS_REGION }}
+          role-session-name: GitHubActions-DatabaseStackDeploy-${{ github.event.inputs.environment }}
+
+      - name: Install dependencies
+        run: |
+          cd iac
+          npm ci
+
+      - name: Build TypeScript
+        run: |
+          cd iac
+          npm run build
+
+      - name: Validate inputs
+        run: |
+          echo "=== Database Stack Deployment ==="
+          echo "Environment: ${{ github.event.inputs.environment }}"
+          echo "Action: ${{ github.event.inputs.action }}"
+          echo "Min Capacity: ${{ github.event.inputs.minCapacity }} ACU"
+          echo "Max Capacity: ${{ github.event.inputs.maxCapacity }} ACU"
+          echo "Auto Pause: ${{ github.event.inputs.autoPauseMinutes }} minutes"
+          echo "Project Name: ${PROJECT_NAME}"
+          echo "=================================="
+
+      - name: CDK Plan (Diff)
+        if: github.event.inputs.action == 'plan' || github.event.inputs.action == 'diff'
+        run: |
+          cd iac
+          echo "🔍 Showing planned changes for Database Stack..."
+          npx cdk diff --app "npx ts-node bin/database.ts" \
+            --context environment="${{ github.event.inputs.environment }}" \
+            --context minCapacity="${{ github.event.inputs.minCapacity }}" \
+            --context maxCapacity="${{ github.event.inputs.maxCapacity }}" \
+            --context autoPauseMinutes="${{ github.event.inputs.autoPauseMinutes }}"
+
+      - name: Deploy Database Stack
+        if: github.event.inputs.action == 'deploy'
+        run: |
+          cd iac
+          echo "🚀 Deploying Database Stack..."
+          npx cdk deploy --app "npx ts-node bin/database.ts" \
+            --context environment="${{ github.event.inputs.environment }}" \
+            --context minCapacity="${{ github.event.inputs.minCapacity }}" \
+            --context maxCapacity="${{ github.event.inputs.maxCapacity }}" \
+            --context autoPauseMinutes="${{ github.event.inputs.autoPauseMinutes }}" \
+            --require-approval never \
+            --outputs-file database-outputs.json
+        
+      - name: Destroy Database Stack
+        if: github.event.inputs.action == 'destroy'
+        run: |
+          cd iac
+          echo "🗑️ Destroying Database Stack..."
+          echo "⚠️ WARNING: This will delete the database and all data!"
+          
+          # まずCDKでの削除を試行
+          npx cdk destroy --app "npx ts-node bin/database.ts" \
+            --context environment="${{ github.event.inputs.environment }}" \
+            --context minCapacity="${{ github.event.inputs.minCapacity }}" \
+            --context maxCapacity="${{ github.event.inputs.maxCapacity }}" \
+            --context autoPauseMinutes="${{ github.event.inputs.autoPauseMinutes }}" \
+            --force || echo "CDK destroy failed, proceeding with manual cleanup"
+          
+          # 強制的にリソースを削除
+          echo "🔧 Force deleting remaining resources..."
+          STACK_NAME="${PROJECT_NAME}-${{ github.event.inputs.environment }}-DatabaseStack"
+          
+          # RDSクラスターを強制削除
+          CLUSTER_ID="${PROJECT_NAME}-${{ github.event.inputs.environment }}-db-cluster"
+          echo "Deleting RDS cluster: $CLUSTER_ID"
+          aws rds delete-db-cluster \
+            --db-cluster-identifier "$CLUSTER_ID" \
+            --skip-final-snapshot \
+            --delete-automated-backups || echo "RDS cluster not found or already deleted"
+          
+          # クラスター削除完了を待機
+          echo "Waiting for RDS cluster deletion..."
+          aws rds wait db-cluster-deleted --db-cluster-identifier "$CLUSTER_ID" || echo "Wait timeout or cluster not found"
+          
+          # Secret Managerのシークレットを削除
+          echo "Deleting secrets..."
+          aws secretsmanager list-secrets \
+            --query "SecretList[?contains(Name, '$PROJECT_NAME-${{ github.event.inputs.environment }}-db')].ARN" \
+            --output text | while read -r SECRET_ARN; do
+            if [ -n "$SECRET_ARN" ]; then
+              echo "Deleting secret: $SECRET_ARN"
+              aws secretsmanager delete-secret \
+                --secret-id "$SECRET_ARN" \
+                --force-delete-without-recovery || echo "Secret deletion failed"
+            fi
+          done
+          
+          # CloudFormationスタックの状態確認と強制削除
+          echo "Checking CloudFormation stack status..."
+          STACK_STATUS=$(aws cloudformation describe-stacks --stack-name "$STACK_NAME" --query 'Stacks[0].StackStatus' --output text 2>/dev/null || echo "STACK_NOT_FOUND")
+          echo "Current stack status: $STACK_STATUS"
+          
+          if [ "$STACK_STATUS" = "DELETE_FAILED" ]; then
+            echo "Stack is in DELETE_FAILED state, attempting to retain and delete..."
+            # 失敗したリソースをスキップして削除
+            aws cloudformation delete-stack --stack-name "$STACK_NAME" || echo "Stack deletion failed"
+            
+            # 少し待機してから再確認
+            sleep 30
+            STACK_STATUS_AFTER=$(aws cloudformation describe-stacks --stack-name "$STACK_NAME" --query 'Stacks[0].StackStatus' --output text 2>/dev/null || echo "STACK_NOT_FOUND")
+            
+            if [ "$STACK_STATUS_AFTER" != "STACK_NOT_FOUND" ] && [ "$STACK_STATUS_AFTER" = "DELETE_FAILED" ]; then
+              echo "Stack still in DELETE_FAILED state. Forcing deletion by removing resources..."
+              
+              # 残存する問題のあるリソースを特定して個別削除
+              echo "Identifying failed resources..."
+              FAILED_RESOURCES=$(aws cloudformation describe-stack-events --stack-name "$STACK_NAME" --query 'StackEvents[?ResourceStatus==`DELETE_FAILED`].[LogicalResourceId,ResourceType]' --output text 2>/dev/null || echo "")
+              
+              if [ -n "$FAILED_RESOURCES" ]; then
+                echo "Failed resources found:"
+                echo "$FAILED_RESOURCES"
+                
+                # RDSクラスターリソースを強制削除
+                echo "$FAILED_RESOURCES" | while read -r LOGICAL_ID RESOURCE_TYPE; do
+                  if [[ "$RESOURCE_TYPE" == "AWS::RDS::DBCluster" ]]; then
+                    echo "Force deleting RDS cluster resource: $LOGICAL_ID"
+                    # 物理リソースIDを取得して直接削除
+                    PHYSICAL_ID=$(aws cloudformation describe-stack-resources --stack-name "$STACK_NAME" --logical-resource-id "$LOGICAL_ID" --query 'StackResources[0].PhysicalResourceId' --output text 2>/dev/null || echo "")
+                    if [ -n "$PHYSICAL_ID" ] && [ "$PHYSICAL_ID" != "None" ]; then
+                      echo "Physical resource ID: $PHYSICAL_ID"
+                      aws rds delete-db-cluster --db-cluster-identifier "$PHYSICAL_ID" --skip-final-snapshot --delete-automated-backups 2>/dev/null || echo "RDS cluster already deleted or not found"
+                      
+                      # 削除完了を待機（最大5分）
+                      echo "Waiting for RDS cluster deletion (max 5 minutes)..."
+                      for i in {1..10}; do
+                        aws rds describe-db-clusters --db-cluster-identifier "$PHYSICAL_ID" >/dev/null 2>&1 || break
+                        echo "Waiting... ($i/10)"
+                        sleep 30
+                      done
+                    fi
+                  fi
+                done
+              fi
+              
+              # 最後にスタックを再度削除試行
+              echo "Final attempt to delete stack..."
+              aws cloudformation delete-stack --stack-name "$STACK_NAME" 2>/dev/null || echo "Final deletion attempt failed"
+              
+              # 最終手段：スタックテンプレートを空にして強制削除
+              sleep 30
+              FINAL_STATUS=$(aws cloudformation describe-stacks --stack-name "$STACK_NAME" --query 'Stacks[0].StackStatus' --output text 2>/dev/null || echo "STACK_NOT_FOUND")
+              if [ "$FINAL_STATUS" != "STACK_NOT_FOUND" ] && [ "$FINAL_STATUS" = "DELETE_FAILED" ]; then
+                echo "⚠️ Using nuclear option: Creating empty template to force stack deletion"
+                
+                # 空のCloudFormationテンプレートを作成
+                cat > /tmp/empty-template.json << 'EMPTY_TEMPLATE'
+                {
+                  "AWSTemplateFormatVersion": "2010-09-09",
+                  "Description": "Empty template for stack cleanup",
+                  "Resources": {
+                    "DummyResource": {
+                      "Type": "AWS::CloudFormation::WaitConditionHandle"
+                    }
+                  }
+                }
+                EMPTY_TEMPLATE
+                
+                # 空のテンプレートでスタックを更新（リソースを削除）
+                echo "Updating stack with empty template..."
+                aws cloudformation update-stack \
+                  --stack-name "$STACK_NAME" \
+                  --template-body file:///tmp/empty-template.json \
+                  --capabilities CAPABILITY_IAM 2>/dev/null || echo "Stack update failed"
+                
+                # 更新完了を待機
+                echo "Waiting for stack update to complete..."
+                aws cloudformation wait stack-update-complete --stack-name "$STACK_NAME" 2>/dev/null || echo "Wait failed or timeout"
+                
+                # 最終削除試行
+                echo "Final deletion attempt after cleanup..."
+                aws cloudformation delete-stack --stack-name "$STACK_NAME" 2>/dev/null || echo "Final deletion failed"
+                
+                # 最終確認
+                sleep 30
+                ULTIMATE_STATUS=$(aws cloudformation describe-stacks --stack-name "$STACK_NAME" --query 'Stacks[0].StackStatus' --output text 2>/dev/null || echo "STACK_NOT_FOUND")
+                if [ "$ULTIMATE_STATUS" = "STACK_NOT_FOUND" ]; then
+                  echo "🎉 Stack finally deleted successfully!"
+                else
+                  echo "💥 Stack still exists with status: $ULTIMATE_STATUS"
+                  echo "The stack will be ignored for new deployments."
+                fi
+              else
+                echo "✅ Stack successfully deleted!"
+              fi
+            fi
+          elif [ "$STACK_STATUS" != "STACK_NOT_FOUND" ]; then
+            echo "Deleting stack in status: $STACK_STATUS"
+            aws cloudformation delete-stack --stack-name "$STACK_NAME" || echo "Stack deletion failed"
+          else
+            echo "Stack not found - already deleted"
+          fi
+          
+          echo "✅ Cleanup completed. Check AWS Console if stack deletion failed."
+
+      - name: Upload deployment outputs
+        if: github.event.inputs.action == 'deploy'
+        uses: actions/upload-artifact@v4
+        with:
+          name: database-outputs-${{ github.event.inputs.environment }}
+          path: iac/database-outputs.json
+          retention-days: 30
+
+      - name: Display deployment summary
+        if: github.event.inputs.action == 'deploy'
+        run: |
+          echo "✅ Database Stack deployed successfully!"
+          echo ""
+          echo "📋 Deployment Details:"
+          echo "Environment: ${{ github.event.inputs.environment }}"
+          echo "Min Capacity: ${{ github.event.inputs.minCapacity }} ACU"
+          echo "Max Capacity: ${{ github.event.inputs.maxCapacity }} ACU"
+          echo "Auto Pause: ${{ github.event.inputs.autoPauseMinutes }} minutes"
+          echo ""
+          echo "🔗 Next Steps:"
+          echo "1. Deploy Backend Stack to connect to the database"
+          echo "2. Check stack outputs: aws cloudformation describe-stacks --stack-name ${PROJECT_NAME}-${{ github.event.inputs.environment }}-DatabaseStack"
+          echo "3. View database credentials: aws secretsmanager get-secret-value --secret-id ${PROJECT_NAME}-${{ github.event.inputs.environment }}-db-credentials"
+          echo ""
+          if [ -f iac/database-outputs.json ]; then
+            echo "📊 Stack Outputs:"
+            cat iac/database-outputs.json | jq '.'
+          fi
