@@ -65,35 +65,6 @@ export class BackendStack extends cdk.Stack {
     // Force recreate または images があることが明示的に指定されている場合は、新リポジトリでもフルデプロイ
     const hasImages = this.hasImages(ecrRepositoryName);
 
-    // イメージがない場合の処理
-    if (!hasImages) {
-      new cdk.CfnOutput(this, 'RepositoryUri', {
-        value: this.ecrRepository.repositoryUri,
-        description: 'ECR Repository URI - Push your Docker image here',
-      });
-
-      new cdk.CfnOutput(this, 'DeploymentMode', {
-        value: 'ECR-ONLY (First deployment)',
-        description: 'Only ECR repository created. Push images and redeploy to create ECS resources.',
-      });
-
-      new cdk.CfnOutput(this, 'NextSteps', {
-        value: [
-          '1. Build: docker build -f backend/dockers/Dockerfile.prod -t ' + ecrRepositoryName + ' .',
-          '2. Tag: docker tag ' + ecrRepositoryName + ':latest ' + this.ecrRepository.repositoryUri + ':latest',
-          '3. Login: aws ecr get-login-password --region ap-northeast-1 | docker login --username AWS --password-stdin ' + this.ecrRepository.repositoryUri.split('/')[0],
-          '4. Push: docker push ' + this.ecrRepository.repositoryUri + ':latest',
-          '5. Redeploy: Re-run the CDK deployment to create ECS resources'
-        ].join(' && '),
-        description: 'Commands to build, push image, and complete deployment',
-      });
-
-      new cdk.CfnOutput(this, 'QuickStart', {
-        value: `cd /path/to/your/project && aws ecr get-login-password --region ap-northeast-1 | docker login --username AWS --password-stdin ${this.ecrRepository.repositoryUri.split('/')[0]} && docker build -f backend/dockers/Dockerfile.prod -t ${ecrRepositoryName} . && docker tag ${ecrRepositoryName}:latest ${this.ecrRepository.repositoryUri}:latest && docker push ${this.ecrRepository.repositoryUri}:latest`,
-        description: 'Quick start command (run from project root)',
-      });
-    }
-
     // ドメイン名がある場合のSSL/TLS設定
     if (props.domainName) {
       this.setupSSLAndDomain(props.domainName);
