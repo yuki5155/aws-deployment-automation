@@ -537,7 +537,7 @@ export class BackendStack extends cdk.Stack {
     const rdsMode = this.node.tryGetContext('rds_mode');
     
     if (rdsMode === false) {
-      console.log(`⏭️ RDS mode disabled (rds_mode=false)`);
+      console.log(`⏭️ RDS disabled (rds_mode=false)`);
       console.log(`ℹ️ Backend will be deployed without database configuration`);
       return {};
     }

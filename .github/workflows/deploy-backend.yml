@@ -61,7 +61,7 @@ on:
         required: false
         type: boolean
         default: false
-      rds_mode:
+      is_rds:
         description: 'Enable RDS Database integration'
         required: false
         type: boolean
@@ -227,11 +227,11 @@ jobs:
           CONTEXTS="--context environment=${{ github.event.inputs.environment }} --context costLevel=standard --context rootDomain=${{ secrets.ROOT_DOMAIN }} --context containerPort=${{ github.event.inputs.container_port || 8000 }} --context hasImages=true"
           
           # Add RDS mode context
-          if [ "${{ github.event.inputs.rds_mode }}" = "false" ]; then
-            CONTEXTS="$CONTEXTS --context rds_mode=disabled"
-            echo "🗄️ RDS mode disabled - will skip database stack imports"
+          if [ "${{ github.event.inputs.is_rds }}" = "false" ]; then
+            CONTEXTS="$CONTEXTS --context rds_mode=false"
+            echo "🗄️ RDS disabled - will skip database stack imports"
           else
-            CONTEXTS="$CONTEXTS --context rds_mode=enabled"
+            CONTEXTS="$CONTEXTS --context rds_mode=true"
           fi
           
           if [ "${{ github.event.inputs.action }}" = "plan" ]; then
@@ -256,11 +256,11 @@ jobs:
           CONTEXTS="--context environment=$ENVIRONMENT --context costLevel=standard --context rootDomain=${{ secrets.ROOT_DOMAIN }} --context containerPort=$CONTAINER_PORT --context hasImages=true --context cpu=$CPU --context memory=$MEMORY --context desiredCount=$DESIRED_COUNT --context imageTag=$IMAGE_TAG"
           
           # Add RDS mode context
-          if [ "${{ github.event.inputs.rds_mode }}" = "false" ]; then
-            CONTEXTS="$CONTEXTS --context rds_mode=disabled"
-            echo "🗄️ RDS mode disabled - will skip database stack imports"
+          if [ "${{ github.event.inputs.is_rds }}" = "false" ]; then
+            CONTEXTS="$CONTEXTS --context rds_mode=false"
+            echo "🗄️ RDS disabled - will skip database stack imports"
           else
-            CONTEXTS="$CONTEXTS --context rds_mode=enabled"
+            CONTEXTS="$CONTEXTS --context rds_mode=true"
           fi
           
           echo "Context parameters: $CONTEXTS"
@@ -374,8 +374,8 @@ jobs:
           fi
           
           # Also skip if RDS mode is disabled
-          if [ "${{ github.event.inputs.rds_mode }}" = "false" ]; then
-            echo "ℹ️ RDS mode disabled in workflow - skipping migrations"
+          if [ "${{ github.event.inputs.is_rds }}" = "false" ]; then
+            echo "ℹ️ RDS disabled in workflow - skipping migrations"
             exit 0
           fi
           
