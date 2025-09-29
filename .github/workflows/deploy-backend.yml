@@ -61,6 +61,11 @@ on:
         required: false
         type: boolean
         default: false
+      rds_mode:
+        description: 'Enable RDS Database integration'
+        required: false
+        type: boolean
+        default: true
   # Push triggers disabled to avoid dependency issues
   # Use manual workflow dispatch only
 
@@ -221,6 +226,14 @@ jobs:
           
           CONTEXTS="--context environment=${{ github.event.inputs.environment }} --context costLevel=standard --context rootDomain=${{ secrets.ROOT_DOMAIN }} --context containerPort=${{ github.event.inputs.container_port || 8000 }} --context hasImages=true"
           
+          # Add RDS mode context
+          if [ "${{ github.event.inputs.rds_mode }}" = "false" ]; then
+            CONTEXTS="$CONTEXTS --context rds_mode=disabled"
+            echo "🗄️ RDS mode disabled - will skip database stack imports"
+          else
+            CONTEXTS="$CONTEXTS --context rds_mode=enabled"
+          fi
+          
           if [ "${{ github.event.inputs.action }}" = "plan" ]; then
             npx cdk diff --app "npx ts-node bin/backend.ts" $CONTEXTS
           else
@@ -241,6 +254,14 @@ jobs:
           IMAGE_TAG="${{ github.event.inputs.image_tag || 'latest' }}"
           
           CONTEXTS="--context environment=$ENVIRONMENT --context costLevel=standard --context rootDomain=${{ secrets.ROOT_DOMAIN }} --context containerPort=$CONTAINER_PORT --context hasImages=true --context cpu=$CPU --context memory=$MEMORY --context desiredCount=$DESIRED_COUNT --context imageTag=$IMAGE_TAG"
+          
+          # Add RDS mode context
+          if [ "${{ github.event.inputs.rds_mode }}" = "false" ]; then
+            CONTEXTS="$CONTEXTS --context rds_mode=disabled"
+            echo "🗄️ RDS mode disabled - will skip database stack imports"
+          else
+            CONTEXTS="$CONTEXTS --context rds_mode=enabled"
+          fi
           
           echo "Context parameters: $CONTEXTS"
           
@@ -347,8 +368,14 @@ jobs:
           echo "   Cluster: $CLUSTER_NAME"
           echo "   Migration Task: $(basename $MIGRATION_TASK_DEF)"
           
-          if [ "$DATABASE_MODE" = "NO_DATABASE" ]; then
+          if [ "$DATABASE_MODE" = "DISABLED" ]; then
             echo "ℹ️ No database configured - skipping migrations"
+            exit 0
+          fi
+          
+          # Also skip if RDS mode is disabled
+          if [ "${{ github.event.inputs.rds_mode }}" = "false" ]; then
+            echo "ℹ️ RDS mode disabled in workflow - skipping migrations"
             exit 0
           fi
           

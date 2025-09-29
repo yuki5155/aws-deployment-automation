@@ -532,7 +532,20 @@ export class BackendStack extends cdk.Stack {
       return {};
     }
     
+    // Check RDS mode setting (boolean)
+    // rds_mode: true (default) = enabled, false = disabled
+    const rdsMode = this.node.tryGetContext('rds_mode');
+    
+    if (rdsMode === false) {
+      console.log(`⏭️ RDS mode disabled (rds_mode=false)`);
+      console.log(`ℹ️ Backend will be deployed without database configuration`);
+      return {};
+    }
+    
+    // For normal deployments, try to import database stack exports
     try {
+      console.log(`🔍 Importing database configuration from: ${dbStackName}`);
+      
       // CDKの標準的なimport機能を使用してDatabase情報を取得
       const clusterEndpoint = cdk.Fn.importValue(`${dbStackName}-ClusterEndpoint`);
       const clusterPort = cdk.Fn.importValue(`${dbStackName}-ClusterPort`);
@@ -563,7 +576,8 @@ export class BackendStack extends cdk.Stack {
     } catch (error) {
       console.warn(`⚠️ Could not retrieve database configuration from stack exports:`, error.message);
       console.log(`ℹ️ Backend will be deployed without database configuration`);
-      console.log(`ℹ️ Make sure database stack ${dbStackName} is deployed first`);
+      console.log(`ℹ️ Make sure database stack ${dbStackName} is deployed first if database is needed`);
+      console.log(`💡 Tip: Use --context rds_mode=false to explicitly skip database imports`);
       
       return {};
     }
