@@ -63,49 +63,7 @@ export class BackendStack extends cdk.Stack {
 
     // イメージの存在確認（リポジトリが新規作成の場合はイメージなし）
     // Force recreate または images があることが明示的に指定されている場合は、新リポジトリでもフルデプロイ
-    const hasImages = this.checkRepositoryImages(ecrRepositoryName);
-
-    // イメージがない場合の処理
-    if (!hasImages) {
-      console.log(`🏗️ First deployment detected: Creating ECR repository only`);
-      console.log(`ℹ️ ECS resources will be created after you push a Docker image`);
-      
-      new cdk.CfnOutput(this, 'RepositoryUri', {
-        value: this.ecrRepository.repositoryUri,
-        description: 'ECR Repository URI - Push your Docker image here',
-      });
-
-      new cdk.CfnOutput(this, 'DeploymentMode', {
-        value: 'ECR-ONLY (First deployment)',
-        description: 'Only ECR repository created. Push images and redeploy to create ECS resources.',
-      });
-
-      new cdk.CfnOutput(this, 'NextSteps', {
-        value: [
-          '1. Build: docker build -f backend/dockers/Dockerfile.prod -t ' + ecrRepositoryName + ' .',
-          '2. Tag: docker tag ' + ecrRepositoryName + ':latest ' + this.ecrRepository.repositoryUri + ':latest',
-          '3. Login: aws ecr get-login-password --region ap-northeast-1 | docker login --username AWS --password-stdin ' + this.ecrRepository.repositoryUri.split('/')[0],
-          '4. Push: docker push ' + this.ecrRepository.repositoryUri + ':latest',
-          '5. Redeploy: Re-run the CDK deployment to create ECS resources'
-        ].join(' && '),
-        description: 'Commands to build, push image, and complete deployment',
-      });
-
-      new cdk.CfnOutput(this, 'QuickStart', {
-        value: `cd /path/to/your/project && aws ecr get-login-password --region ap-northeast-1 | docker login --username AWS --password-stdin ${this.ecrRepository.repositoryUri.split('/')[0]} && docker build -f backend/dockers/Dockerfile.prod -t ${ecrRepositoryName} . && docker tag ${ecrRepositoryName}:latest ${this.ecrRepository.repositoryUri}:latest && docker push ${this.ecrRepository.repositoryUri}:latest`,
-        description: 'Quick start command (run from project root)',
-      });
-
-      // ECRのみの場合は基本リソースのみ作成
-      // CloudWatchログループを作成（スタックがスキップされないため）
-      const logGroup = new logs.LogGroup(this, 'BackendLogGroup', {
-        logGroupName: createLogGroupName(this.projectName, environment),
-        retention: logs.RetentionDays.ONE_WEEK,
-        removalPolicy: cdk.RemovalPolicy.DESTROY,
-      });
-      
-      return;
-    }
+    const hasImages = this.hasImages(ecrRepositoryName);
 
     // ドメイン名がある場合のSSL/TLS設定
     if (props.domainName) {
@@ -195,6 +153,10 @@ export class BackendStack extends cdk.Stack {
         `arn:aws:secretsmanager:${this.region}:${this.account}:secret:*`,
       ],
     }));
+
+    if (!hasImages) {
+      return;
+    }
 
     // RDS Data API permissions will be added later when database config is available
 
@@ -495,19 +457,14 @@ export class BackendStack extends cdk.Stack {
     return { repository: newRepository, isNewRepository: true };
   }
 
-  private checkRepositoryImages(repositoryName: string): boolean {
+  private isForceRecreate(): boolean {
+    const forceRecreate = this.node.tryGetContext('forceRecreate');
+    return forceRecreate === 'true' || forceRecreate === true;
+  }
+
+  private hasImages(repositoryName: string): boolean {
     // Context から明示的にイメージの存在を確認
     const hasImages = this.node.tryGetContext('hasImages');
-    const repositoryExists = this.node.tryGetContext('repositoryExists');
-    const forceRecreate = this.node.tryGetContext('forceRecreateRepository');
-    
-    console.log(`🔍 Image existence check: hasImages=${hasImages}, repositoryExists=${repositoryExists}, forceRecreate=${forceRecreate}`);
-    
-    // Force recreate = 常にフルデプロイ
-    if (forceRecreate === 'true' || forceRecreate === true) {
-      console.log(`🔄 Force recreate enabled - deploying full infrastructure regardless of image status`);
-      return true;
-    }
     
     if (hasImages === 'false' || hasImages === false) {
       console.log(`❌ No images found in repository ${repositoryName}`);
@@ -518,14 +475,6 @@ export class BackendStack extends cdk.Stack {
     if (hasImages === 'true' || hasImages === true) {
       console.log(`✅ Images explicitly confirmed to exist in ${repositoryName}`);
       return true;
-    }
-    
-    // hasImagesが未設定の場合、repositoryExistsから推測
-    if (repositoryExists === 'true' || repositoryExists === true) {
-      console.log(`🤔 Image existence not explicitly confirmed, but repository exists`);
-      console.log(`✅ Assuming images are available (repository exists)`);
-      console.log(`ℹ️ Use --context hasImages=false to force ECR-only mode`);
-      return true; // 既存リポジトリがある場合はイメージありと推測
     }
     
     // 新規リポジトリの場合
