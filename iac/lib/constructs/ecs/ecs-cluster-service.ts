@@ -12,9 +12,11 @@ export interface EcsClusterServiceProps {
 export class EcsClusterService extends BaseConstruct<EcsClusterServiceProps, ecs.Cluster> {
   public readonly cluster: ecs.Cluster;
   private readonly clusterDomain: IEcsClusterDomain;
+  private readonly parentScope: Construct;
 
   constructor(scope: Construct, id: string, props: EcsClusterServiceProps) {
     super(scope, id, props);
+    this.parentScope = scope;
     this.clusterDomain = props.clusterDomain;
     
     // リソースを作成
@@ -23,9 +25,10 @@ export class EcsClusterService extends BaseConstruct<EcsClusterServiceProps, ecs
 
   /**
    * ECSクラスターリソースを作成
+   * 既存のCloudFormation IDと一致させるため、親scopeに直接作成
    */
   protected createResource(props: EcsClusterServiceProps): ecs.Cluster {
-    return new ecs.Cluster(this, 'EcsCluster', {
+    return new ecs.Cluster(this.parentScope, this.node.id, {
       clusterName: this.clusterDomain.getClusterName(),
       vpc: props.vpc,
       containerInsights: this.clusterDomain.shouldEnableContainerInsights(),
