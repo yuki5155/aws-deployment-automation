@@ -15,7 +15,7 @@ import { Construct } from 'constructs';
 import { STACK_TYPES, createEcrRepositoryName, createEcsClusterName, createEcsServiceName, createEcsTaskDefinitionName, createLogGroupName, createVpcLookupTags } from './config/constants';
 import { getCorsEnvironmentConfig } from './utils/cors-utils';
 import { extractRootDomain } from './utils/domain-utils';
-import { EcsClusterDomain } from './domains/ecs-domain';
+import { EcsClusterDomain } from './domains/ecs/ecs-cluster-domain';
 
 export interface BackendStackProps extends cdk.StackProps {
   environment?: string;

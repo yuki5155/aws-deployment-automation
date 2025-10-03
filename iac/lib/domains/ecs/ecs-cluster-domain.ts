@@ -1,4 +1,4 @@
-import { BackendStackProps } from '../backend-stack';
+import { BackendStackProps } from '../../backend-stack';
 
 export interface IEcsClusterDomain {
   readonly environment: string;
