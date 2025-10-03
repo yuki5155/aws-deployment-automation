@@ -537,41 +537,47 @@ export class BackendStack extends cdk.Stack {
       return {};
     }
     
-    try {
-      // CDKの標準的なimport機能を使用してDatabase情報を取得
-      const clusterEndpoint = cdk.Fn.importValue(`${dbStackName}-ClusterEndpoint`);
-      const clusterPort = cdk.Fn.importValue(`${dbStackName}-ClusterPort`);
-      const databaseName = cdk.Fn.importValue(`${dbStackName}-DatabaseName`);
-      const secretArn = cdk.Fn.importValue(`${dbStackName}-SecretArn`);
-      const clusterArn = cdk.Fn.importValue(`${dbStackName}-ClusterArn`);
-      
-      const databaseSecret = secretsmanager.Secret.fromSecretCompleteArn(
-        this, 
-        'DatabaseSecret',
-        secretArn
-      );
-      
-      console.log(`✅ Database configuration retrieved from stack exports: ${dbStackName}`);
-      
-      return {
-        environmentVariables: {
-          POSTGRES_HOST: clusterEndpoint,
-          POSTGRES_PORT: clusterPort,
-          POSTGRES_DB: databaseName,
-        },
-        secrets: {
-          POSTGRES_USER: ecs.Secret.fromSecretsManager(databaseSecret, 'username'),
-          POSTGRES_PASSWORD: ecs.Secret.fromSecretsManager(databaseSecret, 'password'),
-        },
-        clusterArn: clusterArn,
-      };
-    } catch (error) {
-      console.warn(`⚠️ Could not retrieve database configuration from stack exports:`, error instanceof Error ? error.message : String(error));
+    // Check RDS mode setting (boolean)
+    // rds_mode: true (default) = enabled, false = disabled
+    const rdsMode = this.node.tryGetContext('rds_mode');
+    console.log(`🔍 DEBUG: rds_mode context value: ${rdsMode} (type: ${typeof rdsMode})`);
+    
+    if (rdsMode === false || rdsMode === 'false') {
+      console.log(`⏭️ RDS disabled (rds_mode=${rdsMode})`);
       console.log(`ℹ️ Backend will be deployed without database configuration`);
-      console.log(`ℹ️ Make sure database stack ${dbStackName} is deployed first`);
-      
       return {};
     }
+    
+    // For normal deployments, import database stack exports
+    console.log(`🔍 Importing database configuration from: ${dbStackName}`);
+    
+    // CDKの標準的なimport機能を使用してDatabase情報を取得
+    const clusterEndpoint = cdk.Fn.importValue(`${dbStackName}-ClusterEndpoint`);
+    const clusterPort = cdk.Fn.importValue(`${dbStackName}-ClusterPort`);
+    const databaseName = cdk.Fn.importValue(`${dbStackName}-DatabaseName`);
+    const secretArn = cdk.Fn.importValue(`${dbStackName}-SecretArn`);
+    const clusterArn = cdk.Fn.importValue(`${dbStackName}-ClusterArn`);
+    
+    const databaseSecret = secretsmanager.Secret.fromSecretCompleteArn(
+      this, 
+      'DatabaseSecret',
+      secretArn
+    );
+    
+    console.log(`✅ Database configuration retrieved from stack exports: ${dbStackName}`);
+    
+    return {
+      environmentVariables: {
+        POSTGRES_HOST: clusterEndpoint,
+        POSTGRES_PORT: clusterPort,
+        POSTGRES_DB: databaseName,
+      },
+      secrets: {
+        POSTGRES_USER: ecs.Secret.fromSecretsManager(databaseSecret, 'username'),
+        POSTGRES_PASSWORD: ecs.Secret.fromSecretsManager(databaseSecret, 'password'),
+      },
+      clusterArn: clusterArn,
+    };
   }
 
   /**
