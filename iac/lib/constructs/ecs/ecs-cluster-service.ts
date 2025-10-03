@@ -23,9 +23,10 @@ export class EcsClusterService extends BaseConstruct<EcsClusterServiceProps, ecs
 
   /**
    * ECSクラスターリソースを作成
+   * 注意: 子のConstruct IDは親と同じにして、階層を浅くする
    */
   protected createResource(props: EcsClusterServiceProps): ecs.Cluster {
-    return new ecs.Cluster(this, 'Cluster', {
+    return new ecs.Cluster(this, this.node.id, {
       clusterName: this.clusterDomain.getClusterName(),
       vpc: props.vpc,
       containerInsights: this.clusterDomain.shouldEnableContainerInsights(),
