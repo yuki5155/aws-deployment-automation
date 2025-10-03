@@ -15,6 +15,7 @@ import { Construct } from 'constructs';
 import { STACK_TYPES, createEcrRepositoryName, createEcsClusterName, createEcsServiceName, createEcsTaskDefinitionName, createLogGroupName, createVpcLookupTags } from './config/constants';
 import { getCorsEnvironmentConfig } from './utils/cors-utils';
 import { extractRootDomain } from './utils/domain-utils';
+import { EcsClusterDomain } from './domains/ecs-domain';
 
 export interface BackendStackProps extends cdk.StackProps {
   environment?: string;
@@ -40,6 +41,10 @@ export class BackendStack extends cdk.Stack {
 
   constructor(scope: Construct, id: string, props: BackendStackProps) {
     super(scope, id, props);
+
+    // 初期化のテスト
+    const ecsDomain = new EcsClusterDomain(props);
+    console.log(`ECS Domain: ${ecsDomain.getClusterName()}`);
 
     const environment = props.environment || 'dev';
     const imageTag = props.imageTag || 'latest';
@@ -561,7 +566,7 @@ export class BackendStack extends cdk.Stack {
         clusterArn: clusterArn,
       };
     } catch (error) {
-      console.warn(`⚠️ Could not retrieve database configuration from stack exports:`, error.message);
+      console.warn(`⚠️ Could not retrieve database configuration from stack exports:`, error instanceof Error ? error.message : String(error));
       console.log(`ℹ️ Backend will be deployed without database configuration`);
       console.log(`ℹ️ Make sure database stack ${dbStackName} is deployed first`);
       
