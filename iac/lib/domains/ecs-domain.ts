@@ -1,6 +1,12 @@
 import { BackendStackProps } from '../backend-stack';
 
-export class EcsClusterDomain  {
+export interface IEcsClusterDomain {
+  readonly environment: string;
+  readonly projectName: string;
+  getClusterName(): string;
+}
+
+export class EcsClusterDomain implements IEcsClusterDomain {
     public readonly environment: string;
     public readonly projectName: string;
 
