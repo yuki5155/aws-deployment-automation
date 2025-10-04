@@ -67,6 +67,6 @@ try {
 
   console.log(`Successfully created ${stackName}`);
 } catch (error) {
-  console.error('Failed to create BackendStack:', error.message);
+  console.error('Failed to create BackendStack:', error instanceof Error ? error.message : String(error));
   process.exit(1);
 } 

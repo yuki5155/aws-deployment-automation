@@ -49,6 +49,6 @@ try {
 
   console.log(`Successfully created ${stackName} with capacity: ${minCapacity}-${maxCapacity} ACU`);
 } catch (error) {
-  console.error('Failed to create DatabaseStack:', error.message);
+  console.error('Failed to create DatabaseStack:', error instanceof Error ? error.message : String(error));
   process.exit(1);
 }

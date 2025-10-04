@@ -15,6 +15,8 @@ import { Construct } from 'constructs';
 import { STACK_TYPES, createEcrRepositoryName, createEcsClusterName, createEcsServiceName, createEcsTaskDefinitionName, createLogGroupName, createVpcLookupTags } from './config/constants';
 import { getCorsEnvironmentConfig } from './utils/cors-utils';
 import { extractRootDomain } from './utils/domain-utils';
+import { EcsClusterDomain } from './domains/ecs/ecs-cluster-domain';
+import { EcsClusterService } from './constructs/ecs/ecs-cluster-service';
 
 export interface BackendStackProps extends cdk.StackProps {
   environment?: string;
@@ -42,6 +44,9 @@ export class BackendStack extends cdk.Stack {
     super(scope, id, props);
 
     const environment = props.environment || 'dev';
+    
+    // ECSドメインを初期化
+    const ecsDomain = new EcsClusterDomain(props);
     const imageTag = props.imageTag || 'latest';
     const containerPort = props.containerPort || 8000;
     const cpu = props.cpu || 256;
@@ -89,12 +94,9 @@ export class BackendStack extends cdk.Stack {
       'Allow ALB access to ECS tasks'
     );
 
-    // ECSクラスターを作成
-    this.cluster = new ecs.Cluster(this, 'BackendCluster', {
-      clusterName: createEcsClusterName(this.projectName, environment),
-      vpc: vpc,
-      enableFargateCapacityProviders: true,
-    });
+    // ECSクラスターを作成（新しいサービスを使用）
+    const clusterService = EcsClusterService.build(this, 'BackendCluster', ecsDomain, vpc);
+    this.cluster = clusterService.cluster;
 
     // CloudWatchログループを作成
     const logGroup = new logs.LogGroup(this, 'BackendLogGroup', {
