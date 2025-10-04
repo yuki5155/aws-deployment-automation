@@ -17,6 +17,8 @@ import { getCorsEnvironmentConfig } from './utils/cors-utils';
 import { extractRootDomain } from './utils/domain-utils';
 import { EcsClusterDomain } from './domains/ecs/ecs-cluster-domain';
 import { EcsClusterService } from './constructs/ecs/ecs-cluster-service';
+import { EcrRepositoryDomain } from './domains/ecs/ecr-repository-domain';
+import { EcrRepositoryService } from './constructs/ecs/ecr-repository-service';
 
 export interface BackendStackProps extends cdk.StackProps {
   environment?: string;
@@ -59,16 +61,13 @@ export class BackendStack extends cdk.Stack {
     const finalDesiredCount = desiredCount || defaultDesiredCount;
     console.log(`ECS desired count: ${finalDesiredCount}`);
 
-    // ECRリポジトリ名を環境に基づいて生成
-    const ecrRepositoryName = createEcrRepositoryName(this.projectName, environment);
-
-    // ECRリポジトリを作成または取得
-    const { repository, isNewRepository } = this.createOrGetRepository(ecrRepositoryName);
-    this.ecrRepository = repository;
+    const ecrRepositoryDomain = new EcrRepositoryDomain(props);
+    const ecrRepositoryService = EcrRepositoryService.build(this, 'BackendRepository', ecrRepositoryDomain);
+    this.ecrRepository = ecrRepositoryService.repository;
 
     // イメージの存在確認（リポジトリが新規作成の場合はイメージなし）
     // Force recreate または images があることが明示的に指定されている場合は、新リポジトリでもフルデプロイ
-    const hasImages = this.hasImages(ecrRepositoryName);
+    const hasImages = this.hasImages(ecrRepositoryDomain.getRepositoryName());
 
     // ドメイン名がある場合のSSL/TLS設定
     if (props.domainName) {
@@ -421,42 +420,6 @@ export class BackendStack extends cdk.Stack {
         description: 'Backend API URL',
       });
     }
-  }
-
-  private createOrGetRepository(repositoryName: string): { repository: ecr.IRepository; isNewRepository: boolean } {
-    // ECRリポジトリは常に新規作成（CloudFormationリソースとして管理するため）
-    // 既存リポジトリがある場合、CDK deployは自動的に既存を使用する
-    console.log(`🏗️ Creating ECR repository as CloudFormation resource: ${repositoryName}`);
-    return this.createNewRepository(repositoryName);
-  }
-
-
-
-  private createNewRepository(repositoryName: string): { repository: ecr.IRepository; isNewRepository: boolean } {
-    const environment = this.node.tryGetContext('environment') || 'dev';
-    
-    const newRepository = new ecr.Repository(this, 'BackendRepository', {
-      repositoryName: repositoryName,
-      removalPolicy: cdk.RemovalPolicy.DESTROY, // 全環境で削除
-      autoDeleteImages: true, // 全環境で自動削除
-      imageScanOnPush: true,
-      lifecycleRules: [
-        {
-          description: 'Keep last 10 images',
-          maxImageCount: 10,
-        },
-      ],
-      // このテンプレートで作成されたことを示すタグを追加
-    });
-
-    // テンプレート識別用のタグを追加
-    cdk.Tags.of(newRepository).add('CreatedBy', 'automation-deploy-template');
-    cdk.Tags.of(newRepository).add('TemplateVersion', '1.0');
-    cdk.Tags.of(newRepository).add('Component', 'Backend');
-    cdk.Tags.of(newRepository).add('Project', this.projectName);
-    
-    console.log(`🆕 Created new repository with template tags: ${repositoryName}`);
-    return { repository: newRepository, isNewRepository: true };
   }
 
   private isForceRecreate(): boolean {
