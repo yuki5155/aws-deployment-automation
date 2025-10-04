@@ -19,6 +19,10 @@ import { EcsClusterDomain } from './domains/ecs/ecs-cluster-domain';
 import { EcsClusterService } from './constructs/ecs/ecs-cluster-service';
 import { EcrRepositoryDomain } from './domains/ecs/ecr-repository-domain';
 import { EcrRepositoryService } from './constructs/ecs/ecr-repository-service';
+import { IamRoleDomain } from './domains/iam/iam-role-domain';
+import { IamPolicyStatementDomain } from './domains/iam/iam-policy-statement-domain';
+import { IamRoleService } from './constructs/iam/iam-role-service';
+import { TASK_ROLE_CONFIG, SECRETS_MANAGER_POLICY } from './config/iam/iam-default-list';
 
 export interface BackendStackProps extends cdk.StackProps {
   environment?: string;
@@ -104,30 +108,28 @@ export class BackendStack extends cdk.Stack {
       removalPolicy: cdk.RemovalPolicy.DESTROY,
     });
 
-    // Secret Managerからシークレットを取得する権限を持つタスクロールを作成
-    const taskRole = new iam.Role(this, 'BackendTaskRole', {
-      assumedBy: new iam.ServicePrincipal('ecs-tasks.amazonaws.com'),
-      description: 'Task role for backend ECS service',
-    });
+    // Create task role using IAM service
+    const taskRoleDomain = new IamRoleDomain(
+      TASK_ROLE_CONFIG.assumedBy,
+      TASK_ROLE_CONFIG.description,
+      TASK_ROLE_CONFIG.managedPolicies
+    );
 
-    // Secret Manager読み取り権限を追加（RDS自動生成シークレット用）
-    taskRole.addToPolicy(new iam.PolicyStatement({
-      effect: iam.Effect.ALLOW,
-      actions: [
-        'secretsmanager:GetSecretValue',
-        'secretsmanager:DescribeSecret'
-      ],
-      resources: [
-        // RDS自動生成シークレット（通常のパターン）
-        `arn:aws:secretsmanager:${this.region}:${this.account}:secret:rds-db-credentials/*`,
-        // プロジェクト固有のシークレット
-        `arn:aws:secretsmanager:${this.region}:${this.account}:secret:${this.projectName}-${environment}-*`,
-        // CDKが生成するシークレット（より広範なパターン）
-        `arn:aws:secretsmanager:${this.region}:${this.account}:secret:${this.projectName}*`,
-        // 実際のシークレットARNパターンも追加
-        `arn:aws:secretsmanager:${this.region}:${this.account}:secret:*DatabaseStack*`,
-      ],
-    }));
+    const taskRolePolicyStatements = [
+      new IamPolicyStatementDomain(
+        'Allow',
+        SECRETS_MANAGER_POLICY.actions,
+        SECRETS_MANAGER_POLICY.resourcePatterns(this.region, this.account, this.projectName, environment)
+      ),
+    ];
+
+    const taskRoleService = IamRoleService.build(
+      this,
+      'BackendTaskRole',
+      taskRoleDomain,
+      taskRolePolicyStatements
+    );
+    const taskRole = taskRoleService.role;
 
     // RDS Data API permissions will be added later when database config is available
 
