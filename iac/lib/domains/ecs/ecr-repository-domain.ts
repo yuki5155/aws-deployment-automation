@@ -11,6 +11,7 @@ export interface IEcrRepositoryDomain {
   readonly autoDeleteImages: boolean;
   readonly imageScanOnPush: boolean;
   readonly lifecycleRules: ecr.LifecycleRule[];
+  readonly tags: Record<string, string>;
   getRepositoryName(): string;
 }
 
@@ -22,6 +23,7 @@ export class EcrRepositoryDomain implements IEcrRepositoryDomain {
   public readonly autoDeleteImages: boolean;
   public readonly imageScanOnPush: boolean;
   public readonly lifecycleRules: ecr.LifecycleRule[];
+  public readonly tags: Record<string, string>;
 
   constructor(props: BackendStackProps, serviceName: string = 'backend') {
     this.environment = props.environment || 'dev';
@@ -44,6 +46,15 @@ export class EcrRepositoryDomain implements IEcrRepositoryDomain {
         maxImageCount: 10,
       },
     ];
+    
+    this.tags = {
+      'CreatedBy': 'automation-deploy-template',
+      'TemplateVersion': '1.0',
+      'Component': 'Backend',
+      'Project': this.projectName,
+      'Environment': this.environment,
+      'ServiceName': this.serviceName,
+    };
   }
 
   /**
