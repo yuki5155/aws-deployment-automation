@@ -15,15 +15,15 @@ import { Construct } from 'constructs';
 import { STACK_TYPES, createEcrRepositoryName, createEcsClusterName, createEcsServiceName, createEcsTaskDefinitionName, createLogGroupName, createVpcLookupTags } from './config/constants';
 import { getCorsEnvironmentConfig } from './utils/cors-utils';
 import { extractRootDomain } from './utils/domain-utils';
-import { EcsClusterDomain } from './domains/ecs/ecs-cluster-domain';
 import { EcsClusterService } from './constructs/ecs/ecs-cluster-service';
+import { EcsClusterAdapter } from './adapters/backend-stack/ecs-cluster-adapter';
 import { EcrRepositoryDomain } from './domains/ecs/ecr-repository-domain';
 import { EcrRepositoryService } from './constructs/ecs/ecr-repository-service';
 import { IamRoleDomain } from './domains/iam/iam-role-domain';
 import { IamPolicyStatementDomain } from './domains/iam/iam-policy-statement-domain';
 import { IamRoleService } from './constructs/iam/iam-role-service';
 import { TASK_ROLE_CONFIG, EXECUTION_ROLE_CONFIG, SECRETS_MANAGER_POLICY, EXECUTION_ROLE_SECRETS_POLICY, RDS_DATA_API_POLICY } from './config/iam/iam-default-list';
-
+import { EcrRepositoryAdapter } from './adapters/backend-stack/ecs-repository-adapter';
 export interface BackendStackProps extends cdk.StackProps {
   environment?: string;
   domainName?: string;
@@ -50,9 +50,8 @@ export class BackendStack extends cdk.Stack {
     super(scope, id, props);
 
     const environment = props.environment || 'dev';
-    
     // ECSドメインを初期化
-    const ecsDomain = new EcsClusterDomain(props);
+    const ecsDomain = EcsClusterAdapter.build(props).toDomain();
     const imageTag = props.imageTag || 'latest';
     const containerPort = props.containerPort || 8000;
     const cpu = props.cpu || 256;
@@ -65,7 +64,7 @@ export class BackendStack extends cdk.Stack {
     const finalDesiredCount = desiredCount || defaultDesiredCount;
     console.log(`ECS desired count: ${finalDesiredCount}`);
 
-    const ecrRepositoryDomain = new EcrRepositoryDomain(props);
+    const ecrRepositoryDomain = EcrRepositoryAdapter.build(props).toDomain();
     const ecrRepositoryService = EcrRepositoryService.build(this, 'BackendRepository', ecrRepositoryDomain);
     this.ecrRepository = ecrRepositoryService.repository;
 

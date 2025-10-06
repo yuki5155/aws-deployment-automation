@@ -25,9 +25,9 @@ export class EcrRepositoryDomain implements IEcrRepositoryDomain {
   public readonly lifecycleRules: ecr.LifecycleRule[];
   public readonly tags: Record<string, string>;
 
-  constructor(props: BackendStackProps, serviceName: string = 'backend') {
-    this.environment = props.environment || 'dev';
-    this.projectName = props.projectName;
+  constructor(environment: string, projectName: string, serviceName: string = 'backend') {
+    this.environment = environment;
+    this.projectName = projectName;
     this.serviceName = serviceName;
     
     // ビジネスルール: 全環境でDESTROY（開発効率優先）
