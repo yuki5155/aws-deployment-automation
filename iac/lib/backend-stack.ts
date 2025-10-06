@@ -19,6 +19,10 @@ import { EcsClusterDomain } from './domains/ecs/ecs-cluster-domain';
 import { EcsClusterService } from './constructs/ecs/ecs-cluster-service';
 import { EcrRepositoryDomain } from './domains/ecs/ecr-repository-domain';
 import { EcrRepositoryService } from './constructs/ecs/ecr-repository-service';
+import { IamRoleDomain } from './domains/iam/iam-role-domain';
+import { IamPolicyStatementDomain } from './domains/iam/iam-policy-statement-domain';
+import { IamRoleService } from './constructs/iam/iam-role-service';
+import { TASK_ROLE_CONFIG, EXECUTION_ROLE_CONFIG, SECRETS_MANAGER_POLICY, EXECUTION_ROLE_SECRETS_POLICY, RDS_DATA_API_POLICY } from './config/iam/iam-default-list';
 
 export interface BackendStackProps extends cdk.StackProps {
   environment?: string;
@@ -104,62 +108,65 @@ export class BackendStack extends cdk.Stack {
       removalPolicy: cdk.RemovalPolicy.DESTROY,
     });
 
-    // Secret Managerからシークレットを取得する権限を持つタスクロールを作成
-    const taskRole = new iam.Role(this, 'BackendTaskRole', {
-      assumedBy: new iam.ServicePrincipal('ecs-tasks.amazonaws.com'),
-      description: 'Task role for backend ECS service',
-    });
-
-    // Secret Manager読み取り権限を追加（RDS自動生成シークレット用）
-    taskRole.addToPolicy(new iam.PolicyStatement({
-      effect: iam.Effect.ALLOW,
-      actions: [
-        'secretsmanager:GetSecretValue',
-        'secretsmanager:DescribeSecret'
-      ],
-      resources: [
-        // RDS自動生成シークレット（通常のパターン）
-        `arn:aws:secretsmanager:${this.region}:${this.account}:secret:rds-db-credentials/*`,
-        // プロジェクト固有のシークレット
-        `arn:aws:secretsmanager:${this.region}:${this.account}:secret:${this.projectName}-${environment}-*`,
-        // CDKが生成するシークレット（より広範なパターン）
-        `arn:aws:secretsmanager:${this.region}:${this.account}:secret:${this.projectName}*`,
-        // 実際のシークレットARNパターンも追加
-        `arn:aws:secretsmanager:${this.region}:${this.account}:secret:*DatabaseStack*`,
-      ],
-    }));
-
-    // RDS Data API permissions will be added later when database config is available
-
-    // ECSタスク実行ロールを作成（Secrets Manager用）
-    const executionRole = new iam.Role(this, 'BackendExecutionRole', {
-      assumedBy: new iam.ServicePrincipal('ecs-tasks.amazonaws.com'),
-      description: 'Execution role for backend ECS tasks (for secrets and ECR access)',
-    });
-
-    // 基本的なECSタスク実行権限
-    executionRole.addManagedPolicy(
-      iam.ManagedPolicy.fromAwsManagedPolicyName('service-role/AmazonECSTaskExecutionRolePolicy')
+    // Create task role using IAM service
+    const taskRoleDomain = new IamRoleDomain(
+      TASK_ROLE_CONFIG.assumedBy,
+      TASK_ROLE_CONFIG.description,
+      TASK_ROLE_CONFIG.managedPolicies
     );
 
-    // Secrets Manager読み取り権限（タスク実行ロール用）
-    executionRole.addToPolicy(new iam.PolicyStatement({
-      effect: iam.Effect.ALLOW,
-      actions: [
-        'secretsmanager:GetSecretValue',
-        'secretsmanager:DescribeSecret'
-      ],
-      resources: [
-        // すべてのシークレットへのアクセス（タスク実行時に必要）
-        `arn:aws:secretsmanager:${this.region}:${this.account}:secret:*`,
-      ],
-    }));
+    const taskRolePolicyStatements = [
+      new IamPolicyStatementDomain(
+        'Allow',
+        SECRETS_MANAGER_POLICY.actions,
+        SECRETS_MANAGER_POLICY.resourcePatterns(this.region, this.account, this.projectName, environment)
+      ),
+      new IamPolicyStatementDomain(
+        'Allow',
+        RDS_DATA_API_POLICY.actions,
+        ['*']
+      ),
+    ];
+
+    const taskRoleService = IamRoleService.build(
+      this,
+      'BackendTaskRole',
+      taskRoleDomain,
+      taskRolePolicyStatements
+    );
+    const taskRole = taskRoleService.role;
+
+    // Create execution role using IAM service
+    const executionRoleDomain = new IamRoleDomain(
+      EXECUTION_ROLE_CONFIG.assumedBy,
+      EXECUTION_ROLE_CONFIG.description,
+      EXECUTION_ROLE_CONFIG.managedPolicies
+    );
+
+    const executionRolePolicyStatements = [
+      new IamPolicyStatementDomain(
+        'Allow',
+        EXECUTION_ROLE_SECRETS_POLICY.actions,
+        EXECUTION_ROLE_SECRETS_POLICY.resourcePatterns(this.region, this.account)
+      ),
+      new IamPolicyStatementDomain(
+        'Allow',
+        RDS_DATA_API_POLICY.actions,
+        ['*']
+      ),
+    ];
+
+    const executionRoleService = IamRoleService.build(
+      this,
+      'BackendExecutionRole',
+      executionRoleDomain,
+      executionRolePolicyStatements
+    );
+    const executionRole = executionRoleService.role;
 
     if (!hasImages) {
       return;
     }
-
-    // RDS Data API permissions will be added later when database config is available
 
     // アプリケーション用タスク定義を作成
     const taskDefinition = new ecs.FargateTaskDefinition(this, 'BackendTaskDefinition', {
@@ -182,19 +189,6 @@ export class BackendStack extends cdk.Stack {
     // データベース情報を取得（データベーススタックがデプロイされている場合）
     const databaseConfig = this.getDatabaseConfig(environment, props.databaseStackName);
     const hasDatabaseConfig = databaseConfig.environmentVariables && Object.keys(databaseConfig.environmentVariables).length > 0;
-
-    // RDS Data API permissions を設定（データベースが利用可能な場合のみ）
-    if (hasDatabaseConfig && databaseConfig.clusterArn) {
-      console.log(`✅ Configuring RDS Data API permissions for cluster: ${databaseConfig.clusterArn}`);
-      
-      // Use actual cluster ARN for more secure IAM policies
-      const rdsDataApiResources = [databaseConfig.clusterArn];
-      
-      // Update the IAM policies to use the actual cluster ARN
-      this.updateRdsDataApiPermissions(taskRole, executionRole, rdsDataApiResources);
-    } else {
-      console.log(`ℹ️ Database not configured - skipping RDS Data API permissions`);
-    }
 
     // マイグレーション専用コンテナを追加（データベースがある場合のみ）
     let migrationContainer;
@@ -538,35 +532,6 @@ export class BackendStack extends cdk.Stack {
       },
       clusterArn: clusterArn,
     };
-  }
-
-  /**
-   * RDS Data API 用のIAM権限を追加
-   */
-  private updateRdsDataApiPermissions(taskRole: iam.Role, executionRole: iam.Role, clusterArns: string[]): void {
-    const rdsDataApiActions = [
-      'rds-data:ExecuteStatement',
-      'rds-data:BatchExecuteStatement',
-      'rds-data:BeginTransaction',
-      'rds-data:CommitTransaction',
-      'rds-data:RollbackTransaction'
-    ];
-
-    // Task role に RDS Data API 権限を追加
-    taskRole.addToPolicy(new iam.PolicyStatement({
-      effect: iam.Effect.ALLOW,
-      actions: rdsDataApiActions,
-      resources: clusterArns,
-    }));
-
-    // Execution role に RDS Data API 権限を追加
-    executionRole.addToPolicy(new iam.PolicyStatement({
-      effect: iam.Effect.ALLOW,
-      actions: rdsDataApiActions,
-      resources: clusterArns,
-    }));
-
-    console.log(`✅ Added RDS Data API permissions for clusters: ${clusterArns.join(', ')}`);
   }
 
 } 
