@@ -23,7 +23,7 @@ import { IamRoleDomain } from './domains/iam/iam-role-domain';
 import { IamPolicyStatementDomain } from './domains/iam/iam-policy-statement-domain';
 import { IamRoleService } from './constructs/iam/iam-role-service';
 import { TASK_ROLE_CONFIG, EXECUTION_ROLE_CONFIG, SECRETS_MANAGER_POLICY, EXECUTION_ROLE_SECRETS_POLICY, RDS_DATA_API_POLICY } from './config/iam/iam-default-list';
-
+import { EcrRepositoryAdapter } from './adapters/backend-stack/ecs-repository-adapter';
 export interface BackendStackProps extends cdk.StackProps {
   environment?: string;
   domainName?: string;
@@ -64,7 +64,7 @@ export class BackendStack extends cdk.Stack {
     const finalDesiredCount = desiredCount || defaultDesiredCount;
     console.log(`ECS desired count: ${finalDesiredCount}`);
 
-    const ecrRepositoryDomain = new EcrRepositoryDomain(props);
+    const ecrRepositoryDomain = EcrRepositoryAdapter.build(props).toDomain();
     const ecrRepositoryService = EcrRepositoryService.build(this, 'BackendRepository', ecrRepositoryDomain);
     this.ecrRepository = ecrRepositoryService.repository;
 
