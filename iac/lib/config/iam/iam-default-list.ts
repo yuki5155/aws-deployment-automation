@@ -66,7 +66,12 @@ export const EXECUTION_ROLE_CONFIG = {
 /**
  * Execution role Secrets Manager policy configuration (broader access)
  */
-export const EXECUTION_ROLE_SECRETS_POLICY: SecretsManagerPolicyConfig = {
+export interface ExecutionRoleSecretsPolicyConfig {
+  actions: string[];
+  resourcePatterns: (region: string, account: string) => string[];
+}
+
+export const EXECUTION_ROLE_SECRETS_POLICY: ExecutionRoleSecretsPolicyConfig = {
   actions: [
     'secretsmanager:GetSecretValue',
     'secretsmanager:DescribeSecret',
