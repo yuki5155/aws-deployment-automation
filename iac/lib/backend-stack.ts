@@ -15,8 +15,8 @@ import { Construct } from 'constructs';
 import { STACK_TYPES, createEcrRepositoryName, createEcsClusterName, createEcsServiceName, createEcsTaskDefinitionName, createLogGroupName, createVpcLookupTags } from './config/constants';
 import { getCorsEnvironmentConfig } from './utils/cors-utils';
 import { extractRootDomain } from './utils/domain-utils';
-import { EcsClusterDomain } from './domains/ecs/ecs-cluster-domain';
 import { EcsClusterService } from './constructs/ecs/ecs-cluster-service';
+import { EcsClusterAdapter } from './adapters/backend-stack/ecs-cluster-adapter';
 import { EcrRepositoryDomain } from './domains/ecs/ecr-repository-domain';
 import { EcrRepositoryService } from './constructs/ecs/ecr-repository-service';
 import { IamRoleDomain } from './domains/iam/iam-role-domain';
@@ -50,9 +50,8 @@ export class BackendStack extends cdk.Stack {
     super(scope, id, props);
 
     const environment = props.environment || 'dev';
-    
     // ECSドメインを初期化
-    const ecsDomain = new EcsClusterDomain(props);
+    const ecsDomain = EcsClusterAdapter.build(props).toDomain();
     const imageTag = props.imageTag || 'latest';
     const containerPort = props.containerPort || 8000;
     const cpu = props.cpu || 256;

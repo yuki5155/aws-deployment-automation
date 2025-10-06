@@ -12,9 +12,9 @@ export class EcsClusterDomain implements IEcsClusterDomain {
   public readonly environment: string;
   public readonly projectName: string;
 
-  constructor(props: BackendStackProps) {
-    this.environment = props.environment || 'dev';
-    this.projectName = props.projectName;
+  constructor(environment: string, projectName: string) {
+    this.environment = environment
+    this.projectName = projectName
   }
 
   /**
