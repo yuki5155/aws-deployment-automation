@@ -24,6 +24,9 @@ import { IamPolicyStatementDomain } from './domains/iam/iam-policy-statement-dom
 import { IamRoleService } from './constructs/iam/iam-role-service';
 import { TASK_ROLE_CONFIG, EXECUTION_ROLE_CONFIG, SECRETS_MANAGER_POLICY, EXECUTION_ROLE_SECRETS_POLICY, RDS_DATA_API_POLICY } from './config/iam/iam-default-list';
 import { EcrRepositoryAdapter } from './adapters/backend-stack/ecs-repository-adapter';
+import { AppTaskDefinitionAdapter } from './adapters/backend-stack/app-task-definition-adapter';
+import { EcsFargateTaskDefinitionService } from './constructs/ecs/ecs-fargate-task-definition-service';
+
 export interface BackendStackProps extends cdk.StackProps {
   environment?: string;
   domainName?: string;
@@ -167,18 +170,15 @@ export class BackendStack extends cdk.Stack {
       return;
     }
 
+    // props to domain
+    const taskDefinitionDomain = AppTaskDefinitionAdapter.build(props, taskRole, executionRole).toDomain();
+    const taskDefinitionService = EcsFargateTaskDefinitionService.build(this, 'BackendTaskDefinition', taskDefinitionDomain);
+    const taskDefinition = taskDefinitionService.taskDefinition;
     // アプリケーション用タスク定義を作成
-    const taskDefinition = new ecs.FargateTaskDefinition(this, 'BackendTaskDefinition', {
-      family: createEcsTaskDefinitionName(this.projectName, environment),
-      cpu: cpu,
-      memoryLimitMiB: memory,
-      taskRole: taskRole,
-      executionRole: executionRole,
-    });
 
     // マイグレーション専用タスク定義を作成
     const migrationTaskDefinition = new ecs.FargateTaskDefinition(this, 'MigrationTaskDefinition', {
-      family: `${createEcsTaskDefinitionName(this.projectName, environment)}-migration`,
+      family: createEcsTaskDefinitionName(this.projectName, environment, 'backend', 'migration'),
       cpu: 256, // Minimal resources for migration
       memoryLimitMiB: 512,
       taskRole: taskRole,
