@@ -39,6 +39,7 @@ export interface BackendStackProps extends cdk.StackProps {
   projectName: string;
   // データベースStackからの情報（オプション）
   databaseStackName?: string;
+  isDatabaseStackDeployed: boolean;
 }
 
 export class BackendStack extends cdk.Stack {
@@ -61,6 +62,7 @@ export class BackendStack extends cdk.Stack {
     const cpu = props.cpu || 256;
     const memory = props.memory || 512;
     const desiredCount = props.desiredCount || 1;
+    const isDatabaseStackDeployed = props.isDatabaseStackDeployed;
     this.projectName = props.projectName;
 
     // ECSサービスの期待インスタンス数を取得（デフォルト: 本番は2、その他は1）
@@ -473,28 +475,15 @@ export class BackendStack extends cdk.Stack {
     console.log(`✅ Certificate created for: ${domainName}`);
   }
 
-  private getDatabaseConfig(environment: string, databaseStackName?: string): {
+  private getDatabaseConfig(environment: string, databaseStackName?: string, isDatabaseStackDeployed?: boolean): {
     environmentVariables?: Record<string, string>;
     secrets?: Record<string, ecs.Secret>;
     clusterArn?: string;
   } {
     const dbStackName = databaseStackName || `${this.projectName}-${environment}-DatabaseStack`;
     
-    // Context でDatabase設定をスキップするオプション
-    const skipDatabase = this.node.tryGetContext('skipDatabase') === 'true';
-    if (skipDatabase) {
+    if (!isDatabaseStackDeployed) {
       console.log(`⏭️ Skipping database configuration (skipDatabase=true)`);
-      return {};
-    }
-    
-    // Check RDS mode setting (boolean)
-    // rds_mode: true (default) = enabled, false = disabled
-    const rdsMode = this.node.tryGetContext('rds_mode');
-    console.log(`🔍 DEBUG: rds_mode context value: ${rdsMode} (type: ${typeof rdsMode})`);
-    
-    if (rdsMode === false || rdsMode === 'false') {
-      console.log(`⏭️ RDS disabled (rds_mode=${rdsMode})`);
-      console.log(`ℹ️ Backend will be deployed without database configuration`);
       return {};
     }
     
