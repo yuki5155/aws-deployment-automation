@@ -168,8 +168,9 @@ export const createEcsServiceName = (projectName: string, environment: string, s
   return createResourceName(projectName, environment, `${serviceName}-service`);
 };
 
-export const createEcsTaskDefinitionName = (projectName: string, environment: string, serviceName: string = 'backend'): string => {
-  return createResourceName(projectName, environment, `${serviceName}-task-definition`);
+export const createEcsTaskDefinitionName = (projectName: string, environment: string, serviceName: string = 'backend', taskName: string | null = null): string => {
+  const baseName = createResourceName(projectName, environment, `${serviceName}-task-definition`);
+  return taskName ? `${baseName}-${taskName}` : baseName;
 };
 
 /**
