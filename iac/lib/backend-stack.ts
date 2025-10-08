@@ -185,7 +185,7 @@ export class BackendStack extends cdk.Stack {
     const migrationTaskDefinition = migrationTaskDefinitionService.taskDefinition;
 
     // データベース情報を取得（データベーススタックがデプロイされている場合）
-    const databaseConfig = this.getDatabaseConfig(environment, props.databaseStackName);
+    const databaseConfig = this.getDatabaseConfig(environment, props.databaseStackName, isDatabaseStackDeployed);
     const hasDatabaseConfig = databaseConfig.environmentVariables && Object.keys(databaseConfig.environmentVariables).length > 0;
 
     // マイグレーション専用コンテナを追加（データベースがある場合のみ）
