@@ -32,10 +32,6 @@ import { CloudformationSdkUtils } from './utils/cloudformaion-sdk-utils';
   const rdsSecretArn = databaseStack.getOutputByKey('SecretArn');
 
   console.log('=========================');
-  console.log(`🔍 DEBUG - isDatabaseStackDeployed: ${isDatabaseStackDeployed}`);
-  console.log(`🔍 DEBUG - rdsSecretArn value: ${rdsSecretArn}`);
-  console.log(`🔍 DEBUG - rdsSecretArn type: ${typeof rdsSecretArn}`);
-  console.log('=========================');
   console.log(`Project Name: ${projectName}`);
   console.log(`Environment: ${environment}`);
   console.log(`Stack Name: ${stackName}`);

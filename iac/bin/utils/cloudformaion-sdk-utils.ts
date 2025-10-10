@@ -54,10 +54,6 @@ export class CloudformationSdkUtils implements CloudformationSdkUtilsProps {
         acc[output.OutputKey || ''] = output.OutputValue || '';
         return acc;
       }, {} as Record<string, string>) || {};
-      
-      console.log(`📊 Stack '${this.stackName}' status: ${this.stack?.StackStatus}`);
-      console.log(`📊 isDeployed: ${this.isDeployed}`);
-      console.log(`📊 Available outputs:`, Object.keys(this.outputs));
     } catch (error) {
       console.log(`Database stack '${this.stackName}' not found or error occurred. Proceeding without database.`);
       this.isDeployed = false;
@@ -65,19 +61,12 @@ export class CloudformationSdkUtils implements CloudformationSdkUtilsProps {
   }
 
   public getOutputByKey(key: string) {
-    console.log(`🔍 getOutputByKey called with key: '${key}'`);
-    console.log(`🔍 isDeployed: ${this.isDeployed}`);
-    console.log(`🔍 outputs[${key}]: ${this.outputs[key]}`);
-    
     if (!this.isDeployed) {
-      console.log(`🔍 Returning null - stack not deployed`);
       return null;
     }
     if (!this.outputs[key]) {
-      console.log(`🔍 Returning null - key not found in outputs`);
       return null;
     }
-    console.log(`🔍 Returning value: ${this.outputs[key]}`);
     return this.outputs[key];
   }
 
