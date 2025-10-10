@@ -61,11 +61,6 @@ on:
         required: false
         type: boolean
         default: false
-      is_rds:
-        description: 'Is RDS enabled'
-        required: false
-        type: boolean
-        default: true
   # Push triggers disabled to avoid dependency issues
   # Use manual workflow dispatch only
 
@@ -226,14 +221,6 @@ jobs:
           
           CONTEXTS="--context environment=${{ github.event.inputs.environment }} --context costLevel=standard --context rootDomain=${{ secrets.ROOT_DOMAIN }} --context containerPort=${{ github.event.inputs.container_port || 8000 }} --context hasImages=true"
           
-          # Add RDS mode context
-          if [ "${{ github.event.inputs.is_rds }}" = "false" ]; then
-            CONTEXTS="$CONTEXTS --context rds_mode=false"
-            echo "🗄️ RDS disabled - will skip database stack imports"
-          else
-            CONTEXTS="$CONTEXTS --context rds_mode=true"
-          fi
-          
           if [ "${{ github.event.inputs.action }}" = "plan" ]; then
             npx cdk diff --app "npx ts-node bin/backend.ts" $CONTEXTS
           else
@@ -254,14 +241,6 @@ jobs:
           IMAGE_TAG="${{ github.event.inputs.image_tag || 'latest' }}"
           
           CONTEXTS="--context environment=$ENVIRONMENT --context costLevel=standard --context rootDomain=${{ secrets.ROOT_DOMAIN }} --context containerPort=$CONTAINER_PORT --context hasImages=true --context cpu=$CPU --context memory=$MEMORY --context desiredCount=$DESIRED_COUNT --context imageTag=$IMAGE_TAG"
-          
-          # Add RDS mode context
-          if [ "${{ github.event.inputs.is_rds }}" = "false" ]; then
-            CONTEXTS="$CONTEXTS --context rds_mode=false"
-            echo "🗄️ RDS disabled - will skip database stack imports"
-          else
-            CONTEXTS="$CONTEXTS --context rds_mode=true"
-          fi
           
           echo "Context parameters: $CONTEXTS"
           
@@ -357,27 +336,23 @@ jobs:
             --query 'Stacks[0].Outputs[?OutputKey==`MigrationTaskDefinitionArn`].OutputValue' \
             --output text)
           
-          # データベースモードを確認
-          DATABASE_MODE=$(aws cloudformation describe-stacks \
-            --stack-name "$STACK_NAME" \
-            --query 'Stacks[0].Outputs[?OutputKey==`DatabaseMode`].OutputValue' \
-            --output text)
-          
           echo "📊 Configuration:"
-          echo "   Database Mode: $DATABASE_MODE"
           echo "   Cluster: $CLUSTER_NAME"
           echo "   Migration Task: $(basename $MIGRATION_TASK_DEF)"
+
+          # Check if database stack exists and is deployed
+          DATABASE_STACK_NAME="${PROJECT_NAME}-${ENVIRONMENT}-DatabaseStack"
+          DATABASE_STACK_STATUS=$(aws cloudformation describe-stacks \
+            --stack-name "$DATABASE_STACK_NAME" \
+            --query 'Stacks[0].StackStatus' \
+            --output text 2>/dev/null || echo "NOT_FOUND")
           
-          if [ "$DATABASE_MODE" = "DISABLED" ]; then
-            echo "ℹ️ No database configured - skipping migrations"
+          if [ "$DATABASE_STACK_STATUS" != "CREATE_COMPLETE" ]; then
+            echo "ℹ️ Database stack not found or not ready - skipping migrations"
             exit 0
           fi
           
-          # Also skip if RDS mode is disabled
-          if [ "${{ github.event.inputs.is_rds }}" = "false" ]; then
-            echo "ℹ️ RDS disabled in workflow - skipping migrations"
-            exit 0
-          fi
+          echo "✅ Database stack is deployed - running migrations"
           
           # VPCとサブネット情報を取得
           NETWORK_STACK_NAME="${PROJECT_NAME}-${ENVIRONMENT}-NetworkStack"
