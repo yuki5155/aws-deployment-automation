@@ -40,6 +40,7 @@ export interface BackendStackProps extends cdk.StackProps {
   // データベースStackからの情報（オプション）
   databaseStackName?: string;
   isDatabaseStackDeployed: boolean;
+  rdsSecretArn?: string;
 }
 
 export class BackendStack extends cdk.Stack {
@@ -185,7 +186,7 @@ export class BackendStack extends cdk.Stack {
     const migrationTaskDefinition = migrationTaskDefinitionService.taskDefinition;
 
     // データベース情報を取得（データベーススタックがデプロイされている場合）
-    const databaseConfig = this.getDatabaseConfig(environment, props.databaseStackName, isDatabaseStackDeployed);
+    const databaseConfig = this.getDatabaseConfig(environment, props.databaseStackName, isDatabaseStackDeployed, props.rdsSecretArn);
     const hasDatabaseConfig = databaseConfig.environmentVariables && Object.keys(databaseConfig.environmentVariables).length > 0;
 
     // マイグレーション専用コンテナを追加（データベースがある場合のみ）
@@ -475,7 +476,7 @@ export class BackendStack extends cdk.Stack {
     console.log(`✅ Certificate created for: ${domainName}`);
   }
 
-  private getDatabaseConfig(environment: string, databaseStackName?: string, isDatabaseStackDeployed?: boolean): {
+  private getDatabaseConfig(environment: string, databaseStackName?: string, isDatabaseStackDeployed?: boolean, rdsSecretArn?: string): {
     environmentVariables?: Record<string, string>;
     secrets?: Record<string, ecs.Secret>;
     clusterArn?: string;
@@ -494,7 +495,7 @@ export class BackendStack extends cdk.Stack {
     const clusterEndpoint = cdk.Fn.importValue(`${dbStackName}-ClusterEndpoint`);
     const clusterPort = cdk.Fn.importValue(`${dbStackName}-ClusterPort`);
     const databaseName = cdk.Fn.importValue(`${dbStackName}-DatabaseName`);
-    const secretArn = cdk.Fn.importValue(`${dbStackName}-SecretArn`);
+    const secretArn = rdsSecretArn;
     const clusterArn = cdk.Fn.importValue(`${dbStackName}-ClusterArn`);
     
     const databaseSecret = secretsmanager.Secret.fromSecretCompleteArn(

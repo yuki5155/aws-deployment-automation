@@ -59,6 +59,9 @@ export class CloudformationSdkUtils implements CloudformationSdkUtilsProps {
     if (!this.isDeployed) {
       return null;
     }
+    if (!this.outputs[key]) {
+      return null;
+    }
     return this.outputs[key];
   }
 
