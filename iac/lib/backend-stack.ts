@@ -488,6 +488,12 @@ export class BackendStack extends cdk.Stack {
       return {};
     }
     
+    // Validate that we have the RDS Secret ARN
+    if (!rdsSecretArn) {
+      console.log(`⏭️ Skipping database configuration - RDS Secret ARN not available`);
+      return {};
+    }
+    
     // For normal deployments, import database stack exports
     console.log(`🔍 Importing database configuration from: ${dbStackName}`);
     
