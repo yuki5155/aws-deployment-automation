@@ -2,6 +2,7 @@ import { CloudFormationClient, DescribeStacksCommand, Stack } from '@aws-sdk/cli
 
 export enum CloudformationStackStatus {
   CREATE_COMPLETE = 'CREATE_COMPLETE',
+  UPDATE_COMPLETE = 'UPDATE_COMPLETE',
   CREATE_IN_PROGRESS = 'CREATE_IN_PROGRESS',
   CREATE_FAILED = 'CREATE_FAILED',
   DELETE_COMPLETE = 'DELETE_COMPLETE',
@@ -44,7 +45,11 @@ export class CloudformationSdkUtils implements CloudformationSdkUtilsProps {
         this.isDeployed = false;
         return;
       } 
-      this.isDeployed = this.stack?.StackStatus === CloudformationStackStatus.CREATE_COMPLETE.toString();
+      const validStatuses = [
+        CloudformationStackStatus.CREATE_COMPLETE.toString(),
+        CloudformationStackStatus.UPDATE_COMPLETE.toString()
+      ];
+      this.isDeployed = validStatuses.includes(this.stack?.StackStatus || '');
       this.outputs = this.stack?.Outputs?.reduce((acc, output) => {
         acc[output.OutputKey || ''] = output.OutputValue || '';
         return acc;
@@ -57,6 +62,9 @@ export class CloudformationSdkUtils implements CloudformationSdkUtilsProps {
 
   public getOutputByKey(key: string) {
     if (!this.isDeployed) {
+      return null;
+    }
+    if (!this.outputs[key]) {
       return null;
     }
     return this.outputs[key];

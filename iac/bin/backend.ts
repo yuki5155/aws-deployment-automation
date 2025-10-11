@@ -29,6 +29,7 @@ import { CloudformationSdkUtils } from './utils/cloudformaion-sdk-utils';
   // check the database stack is already deployed via sdk
   const databaseStack = await CloudformationSdkUtils.create(databaseStackName);
   const isDatabaseStackDeployed = databaseStack.isDeployed;
+  const rdsSecretArn = databaseStack.getOutputByKey('SecretArn');
 
   console.log('=========================');
   console.log(`Project Name: ${projectName}`);
@@ -41,6 +42,7 @@ import { CloudformationSdkUtils } from './utils/cloudformaion-sdk-utils';
   console.log(`Memory: ${memory}`);
   console.log(`Desired Count: ${desiredCount}`);
   console.log(`Database Stack Name: ${databaseStackName}`);
+  console.log(`RDS Secret ARN: ${rdsSecretArn}`);
 
   try {
     // BackendStackを作成
@@ -55,6 +57,7 @@ import { CloudformationSdkUtils } from './utils/cloudformaion-sdk-utils';
       desiredCount,
       databaseStackName,
       isDatabaseStackDeployed,
+      rdsSecretArn,
       /* If you don't specify 'env', this stack will be environment-agnostic.
        * Account/Region-dependent features and context lookups will not work,
        * but a single synthesized template can be deployed anywhere. */
