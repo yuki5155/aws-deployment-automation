@@ -5,7 +5,7 @@ import { BackendStack } from '../lib/backend-stack';
 import { getProjectName, getEnvironment, getContainerPort, getImageTag, getCpu, getMemory, getDesiredCount, getCdkDefaultAccount, getCdkDefaultRegion } from '../lib/config/env';
 import { getBackendDomain } from '../lib/utils/domain-utils';
 import { STACK_TYPES, createStackName, createDefaultTags } from '../lib/config/constants';
-import { CloudformationSdkUtils } from './utils/cloudformaion-sdk-utils';
+import { CloudformationSdkUtils } from '../lib/utils/sdks/cloudformation-sdk-utils';
 
 (async () => {
   const app = new cdk.App();
