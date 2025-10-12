@@ -8,7 +8,6 @@ import * as iam from 'aws-cdk-lib/aws-iam';
 import * as certificatemanager from 'aws-cdk-lib/aws-certificatemanager';
 import * as route53 from 'aws-cdk-lib/aws-route53';
 import * as route53targets from 'aws-cdk-lib/aws-route53-targets';
-import * as secretsmanager from 'aws-cdk-lib/aws-secretsmanager';
 import { Construct } from 'constructs';
 
 // StackOutputResolver custom resource removed - using standard CDK import/export instead
@@ -28,6 +27,7 @@ import { AppTaskDefinitionAdapter } from './adapters/backend-stack/app-task-defi
 import { MigrationTaskDefinitionAdapter } from './adapters/backend-stack/migration-task-definition-adapter';
 import { EcsFargateTaskDefinitionService } from './constructs/ecs/ecs-fargate-task-definition-service';
 import { RdsRequests } from './requests/rds-requests';
+import { RdsDatabaseConfigAdapter } from './adapters/backend-stack/rds-database-config-adapter';
 
 export interface BackendStackProps extends cdk.StackProps {
   environment?: string;
@@ -187,12 +187,11 @@ export class BackendStack extends cdk.Stack {
     const migrationTaskDefinition = migrationTaskDefinitionService.taskDefinition;
 
     // データベース情報を取得（データベーススタックがデプロイされている場合）
-    const databaseConfig = this.getDatabaseConfig(environment, props.databaseStackName, isDatabaseStackDeployed, props.rdsRequests);
-    const hasDatabaseConfig = databaseConfig.environmentVariables && Object.keys(databaseConfig.environmentVariables).length > 0;
+    const databaseConfig = RdsDatabaseConfigAdapter.build(this, props, environment, this.projectName).toDomain();
 
     // マイグレーション専用コンテナを追加（データベースがある場合のみ）
     let migrationContainer;
-    if (hasDatabaseConfig) {
+    if (isDatabaseStackDeployed) {
       migrationContainer = migrationTaskDefinition.addContainer('migration-container', {
         image: ecs.ContainerImage.fromEcrRepository(this.ecrRepository, imageTag),
         containerName: 'migration-runner',
@@ -392,12 +391,12 @@ export class BackendStack extends cdk.Stack {
 
     new cdk.CfnOutput(this, 'MigrationTaskDefinitionArn', {
       value: migrationTaskDefinition.taskDefinitionArn,
-      description: hasDatabaseConfig ? 'Migration Task Definition ARN (Database mode)' : 'Migration Task Definition ARN (No-database mode)',
+      description: isDatabaseStackDeployed ? 'Migration Task Definition ARN (Database mode)' : 'Migration Task Definition ARN (No-database mode)',
       exportName: `${this.stackName}-MigrationTaskDefinition`,
     });
 
     new cdk.CfnOutput(this, 'DatabaseMode', {
-      value: hasDatabaseConfig ? 'ENABLED' : 'DISABLED',
+      value: isDatabaseStackDeployed ? 'ENABLED' : 'DISABLED',
       description: 'Database configuration status',
       exportName: `${this.stackName}-DatabaseMode`,
     });
@@ -475,58 +474,6 @@ export class BackendStack extends cdk.Stack {
     console.log(`✅ Domain: ${domainName}`);
     console.log(`✅ Root domain: ${rootDomain}`);
     console.log(`✅ Certificate created for: ${domainName}`);
-  }
-
-  private getDatabaseConfig(environment: string, databaseStackName?: string, isDatabaseStackDeployed?: boolean, rdsRequests?: RdsRequests): {
-    environmentVariables?: Record<string, string>;
-    secrets?: Record<string, ecs.Secret>;
-    clusterArn?: string;
-    rdsRequests?: RdsRequests;
-  } {
-    const dbStackName = databaseStackName || `${this.projectName}-${environment}-DatabaseStack`;
-    
-    if (!isDatabaseStackDeployed) {
-      console.log(`⏭️ Skipping database configuration (skipDatabase=true)`);
-      return {};
-    }
-    
-    // Validate that we have the RDS Requests
-    if (!rdsRequests || !rdsRequests.secretArn) {
-      console.log(`⏭️ Skipping database configuration - RDS configuration not available`);
-      return {};
-    }
-    
-    // For normal deployments, import database stack exports
-    console.log(`🔍 Importing database configuration from: ${dbStackName}`);
-    
-    // CDKの標準的なimport機能を使用してDatabase情報を取得
-    const clusterEndpoint = rdsRequests.clusterEndpoint;
-    const clusterPort = rdsRequests.clusterPort;
-    const databaseName = rdsRequests.databaseName;
-    const secretArn = rdsRequests.secretArn;
-    const clusterArn = rdsRequests.clusterArn;
-    
-    const databaseSecret = secretsmanager.Secret.fromSecretCompleteArn(
-      this, 
-      'DatabaseSecret',
-      secretArn
-    );
-    
-    console.log(`✅ Database configuration retrieved from stack exports: ${dbStackName}`);
-    
-    return {
-      environmentVariables: {
-        POSTGRES_HOST: clusterEndpoint,
-        POSTGRES_PORT: clusterPort,
-        POSTGRES_DB: databaseName,
-      },
-      secrets: {
-        POSTGRES_USER: ecs.Secret.fromSecretsManager(databaseSecret, 'username'),
-        POSTGRES_PASSWORD: ecs.Secret.fromSecretsManager(databaseSecret, 'password'),
-      },
-      clusterArn: clusterArn,
-      rdsRequests: rdsRequests,
-    };
   }
 
 } 
