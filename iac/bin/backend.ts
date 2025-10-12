@@ -6,6 +6,7 @@ import { getProjectName, getEnvironment, getContainerPort, getImageTag, getCpu, 
 import { getBackendDomain } from '../lib/utils/domain-utils';
 import { STACK_TYPES, createStackName, createDefaultTags } from '../lib/config/constants';
 import { CloudformationSdkUtils } from '../lib/utils/sdks/cloudformation-sdk-utils';
+import { RdsRequests } from '../lib/requests/rds-requests';
 
 (async () => {
   const app = new cdk.App();
@@ -30,6 +31,7 @@ import { CloudformationSdkUtils } from '../lib/utils/sdks/cloudformation-sdk-uti
   const databaseStack = await CloudformationSdkUtils.create(databaseStackName);
   const isDatabaseStackDeployed = databaseStack.isDeployed;
   const rdsSecretArn = databaseStack.getOutputByKey('SecretArn');
+  const rdsRequests = RdsRequests.build(databaseStack.getOutputByKey('ClusterEndpoint'), databaseStack.getOutputByKey('ClusterPort'), databaseStack.getOutputByKey('DatabaseName'), databaseStack.getOutputByKey('SecretArn'), databaseStack.getOutputByKey('ClusterArn'));
 
   console.log('=========================');
   console.log(`Project Name: ${projectName}`);
@@ -57,7 +59,7 @@ import { CloudformationSdkUtils } from '../lib/utils/sdks/cloudformation-sdk-uti
       desiredCount,
       databaseStackName,
       isDatabaseStackDeployed,
-      rdsSecretArn,
+      rdsRequests,
       /* If you don't specify 'env', this stack will be environment-agnostic.
        * Account/Region-dependent features and context lookups will not work,
        * but a single synthesized template can be deployed anywhere. */
