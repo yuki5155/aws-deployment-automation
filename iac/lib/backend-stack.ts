@@ -27,6 +27,7 @@ import { EcrRepositoryAdapter } from './adapters/backend-stack/ecs-repository-ad
 import { AppTaskDefinitionAdapter } from './adapters/backend-stack/app-task-definition-adapter';
 import { MigrationTaskDefinitionAdapter } from './adapters/backend-stack/migration-task-definition-adapter';
 import { EcsFargateTaskDefinitionService } from './constructs/ecs/ecs-fargate-task-definition-service';
+import { RdsRequests } from './requests/rds-requests';
 
 export interface BackendStackProps extends cdk.StackProps {
   environment?: string;
@@ -40,7 +41,7 @@ export interface BackendStackProps extends cdk.StackProps {
   // データベースStackからの情報（オプション）
   databaseStackName?: string;
   isDatabaseStackDeployed: boolean;
-  rdsSecretArn?: string;
+  rdsRequests?: RdsRequests;
 }
 
 export class BackendStack extends cdk.Stack {
@@ -186,7 +187,7 @@ export class BackendStack extends cdk.Stack {
     const migrationTaskDefinition = migrationTaskDefinitionService.taskDefinition;
 
     // データベース情報を取得（データベーススタックがデプロイされている場合）
-    const databaseConfig = this.getDatabaseConfig(environment, props.databaseStackName, isDatabaseStackDeployed, props.rdsSecretArn);
+    const databaseConfig = this.getDatabaseConfig(environment, props.databaseStackName, isDatabaseStackDeployed, props.rdsRequests);
     const hasDatabaseConfig = databaseConfig.environmentVariables && Object.keys(databaseConfig.environmentVariables).length > 0;
 
     // マイグレーション専用コンテナを追加（データベースがある場合のみ）
@@ -476,10 +477,11 @@ export class BackendStack extends cdk.Stack {
     console.log(`✅ Certificate created for: ${domainName}`);
   }
 
-  private getDatabaseConfig(environment: string, databaseStackName?: string, isDatabaseStackDeployed?: boolean, rdsSecretArn?: string): {
+  private getDatabaseConfig(environment: string, databaseStackName?: string, isDatabaseStackDeployed?: boolean, rdsRequests?: RdsRequests): {
     environmentVariables?: Record<string, string>;
     secrets?: Record<string, ecs.Secret>;
     clusterArn?: string;
+    rdsRequests?: RdsRequests;
   } {
     const dbStackName = databaseStackName || `${this.projectName}-${environment}-DatabaseStack`;
     
@@ -488,9 +490,9 @@ export class BackendStack extends cdk.Stack {
       return {};
     }
     
-    // Validate that we have the RDS Secret ARN
-    if (!rdsSecretArn) {
-      console.log(`⏭️ Skipping database configuration - RDS Secret ARN not available`);
+    // Validate that we have the RDS Requests
+    if (!rdsRequests || !rdsRequests.secretArn) {
+      console.log(`⏭️ Skipping database configuration - RDS configuration not available`);
       return {};
     }
     
@@ -501,7 +503,7 @@ export class BackendStack extends cdk.Stack {
     const clusterEndpoint = cdk.Fn.importValue(`${dbStackName}-ClusterEndpoint`);
     const clusterPort = cdk.Fn.importValue(`${dbStackName}-ClusterPort`);
     const databaseName = cdk.Fn.importValue(`${dbStackName}-DatabaseName`);
-    const secretArn = rdsSecretArn;
+    const secretArn = rdsRequests.secretArn;
     const clusterArn = cdk.Fn.importValue(`${dbStackName}-ClusterArn`);
     
     const databaseSecret = secretsmanager.Secret.fromSecretCompleteArn(
@@ -523,6 +525,7 @@ export class BackendStack extends cdk.Stack {
         POSTGRES_PASSWORD: ecs.Secret.fromSecretsManager(databaseSecret, 'password'),
       },
       clusterArn: clusterArn,
+      rdsRequests: rdsRequests,
     };
   }
 
