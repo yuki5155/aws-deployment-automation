@@ -500,11 +500,11 @@ export class BackendStack extends cdk.Stack {
     console.log(`🔍 Importing database configuration from: ${dbStackName}`);
     
     // CDKの標準的なimport機能を使用してDatabase情報を取得
-    const clusterEndpoint = cdk.Fn.importValue(`${dbStackName}-ClusterEndpoint`);
-    const clusterPort = cdk.Fn.importValue(`${dbStackName}-ClusterPort`);
-    const databaseName = cdk.Fn.importValue(`${dbStackName}-DatabaseName`);
+    const clusterEndpoint = rdsRequests.clusterEndpoint;
+    const clusterPort = rdsRequests.clusterPort;
+    const databaseName = rdsRequests.databaseName;
     const secretArn = rdsRequests.secretArn;
-    const clusterArn = cdk.Fn.importValue(`${dbStackName}-ClusterArn`);
+    const clusterArn = rdsRequests.clusterArn;
     
     const databaseSecret = secretsmanager.Secret.fromSecretCompleteArn(
       this, 
