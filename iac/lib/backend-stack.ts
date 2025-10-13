@@ -11,7 +11,7 @@ import * as route53targets from 'aws-cdk-lib/aws-route53-targets';
 import { Construct } from 'constructs';
 
 // StackOutputResolver custom resource removed - using standard CDK import/export instead
-import { STACK_TYPES, createEcrRepositoryName, createEcsClusterName, createEcsServiceName, createEcsTaskDefinitionName, createLogGroupName, createVpcLookupTags } from './config/constants';
+import { STACK_TYPES, createEcrRepositoryName, createEcsClusterName, createEcsTaskDefinitionName, createLogGroupName, createVpcLookupTags } from './config/constants';
 import { getCorsEnvironmentConfig } from './utils/cors-utils';
 import { extractRootDomain } from './utils/domain-utils';
 import { EcsClusterService } from './constructs/ecs/ecs-cluster-service';
@@ -28,6 +28,7 @@ import { MigrationTaskDefinitionAdapter } from './adapters/backend-stack/migrati
 import { EcsFargateTaskDefinitionService } from './constructs/ecs/ecs-fargate-task-definition-service';
 import { RdsRequests } from './requests/rds-requests';
 import { RdsDatabaseConfigAdapter } from './adapters/backend-stack/rds-database-config-adapter';
+import { EcsFargateServiceAdapter } from './adapters/backend-stack/ecs-fargate-service-adapter';
 
 export interface BackendStackProps extends cdk.StackProps {
   environment?: string;
@@ -38,7 +39,7 @@ export interface BackendStackProps extends cdk.StackProps {
   memory?: number;
   desiredCount?: number;
   projectName: string;
-  // データベースStackからの情報（オプション）
+  // Information from Database Stack (optional)
   databaseStackName?: string;
   isDatabaseStackDeployed: boolean;
   rdsRequests?: RdsRequests;
@@ -57,58 +58,55 @@ export class BackendStack extends cdk.Stack {
     super(scope, id, props);
 
     const environment = props.environment || 'dev';
-    // ECSドメインを初期化
+    // Initialize ECS domain
     const ecsDomain = EcsClusterAdapter.build(props).toDomain();
     const imageTag = props.imageTag || 'latest';
     const containerPort = props.containerPort || 8000;
-    const cpu = props.cpu || 256;
-    const memory = props.memory || 512;
-    const desiredCount = props.desiredCount || 1;
+
     const isDatabaseStackDeployed = props.isDatabaseStackDeployed;
     this.projectName = props.projectName;
-
-    // ECSサービスの期待インスタンス数を取得（デフォルト: 本番は2、その他は1）
-    const defaultDesiredCount = environment === 'prod' ? 2 : 1;
-    const finalDesiredCount = desiredCount || defaultDesiredCount;
-    console.log(`ECS desired count: ${finalDesiredCount}`);
 
     const ecrRepositoryDomain = EcrRepositoryAdapter.build(props).toDomain();
     const ecrRepositoryService = EcrRepositoryService.build(this, 'BackendRepository', ecrRepositoryDomain);
     this.ecrRepository = ecrRepositoryService.repository;
 
-    // イメージの存在確認（リポジトリが新規作成の場合はイメージなし）
-    // Force recreate または images があることが明示的に指定されている場合は、新リポジトリでもフルデプロイ
+    // Check for image existence (no images if repository is newly created)
+    // Full deployment even for new repository if force recreate or images explicitly specified
     const hasImages = this.hasImages(ecrRepositoryDomain.getRepositoryName());
 
-    // ドメイン名がある場合のSSL/TLS設定
+    // SSL/TLS setup when domain name exists
     if (props.domainName) {
       this.setupSSLAndDomain(props.domainName);
     } else {
       console.log(`❌ No domain name provided. Deploying without SSL.`);
     }
 
-    // VPCを既存のものから取得（NetworkStackで作成されたものを想定）
+    // Get existing VPC (expected to be created by NetworkStack)
     const vpc = this.getVpc(environment);
 
-    // ECSタスク用のセキュリティグループを作成
+    // Initialize ECS Fargate Service domain (via adapter)
+    const fargateServiceDomain = EcsFargateServiceAdapter.build(props, vpc, STACK_TYPES.BACKEND.toLowerCase()).toDomain();
+    console.log(`ECS desired count: ${fargateServiceDomain.desiredCount}`);
+
+    // Create security group for ECS tasks
     const ecsTaskSecurityGroup = new ec2.SecurityGroup(this, 'EcsTaskSecurityGroup', {
       vpc: vpc,
       description: 'Security group for ECS tasks',
-      allowAllOutbound: true, // Secrets Manager, ECR, CloudWatch Logs へのアクセス用
+      allowAllOutbound: true, // For access to Secrets Manager, ECR, CloudWatch Logs
     });
 
-    // ALBからECSタスクへのアクセスを許可
+    // Allow ALB access to ECS tasks
     ecsTaskSecurityGroup.addIngressRule(
       ec2.Peer.anyIpv4(),
       ec2.Port.tcp(containerPort),
       'Allow ALB access to ECS tasks'
     );
 
-    // ECSクラスターを作成（新しいサービスを使用）
+    // Create ECS cluster (using new service)
     const clusterService = EcsClusterService.build(this, 'BackendCluster', ecsDomain, vpc);
     this.cluster = clusterService.cluster;
 
-    // CloudWatchログループを作成
+    // Create CloudWatch log group
     const logGroup = new logs.LogGroup(this, 'BackendLogGroup', {
       logGroupName: createLogGroupName(this.projectName, environment),
       retention: logs.RetentionDays.ONE_WEEK,
@@ -179,17 +177,17 @@ export class BackendStack extends cdk.Stack {
     const taskDefinitionDomain = AppTaskDefinitionAdapter.build(props, taskRole, executionRole).toDomain();
     const taskDefinitionService = EcsFargateTaskDefinitionService.build(this, 'BackendTaskDefinition', taskDefinitionDomain);
     const taskDefinition = taskDefinitionService.taskDefinition;
-    // アプリケーション用タスク定義を作成
+    // Create task definition for application
 
-    // マイグレーション専用タスク定義を作成
+    // Create task definition for migration
     const migrationTaskDefinitionDomain = MigrationTaskDefinitionAdapter.build(props, taskRole, executionRole).toDomain();
     const migrationTaskDefinitionService = EcsFargateTaskDefinitionService.build(this, 'MigrationTaskDefinition', migrationTaskDefinitionDomain);
     const migrationTaskDefinition = migrationTaskDefinitionService.taskDefinition;
 
-    // データベース情報を取得（データベーススタックがデプロイされている場合）
+    // Get database information (if database stack is deployed)
     const databaseConfig = RdsDatabaseConfigAdapter.build(this, props, environment, this.projectName).toDomain();
 
-    // マイグレーション専用コンテナを追加（データベースがある場合のみ）
+    // Add migration-specific container (only when database exists)
     let migrationContainer;
     if (isDatabaseStackDeployed) {
       migrationContainer = migrationTaskDefinition.addContainer('migration-container', {
@@ -201,7 +199,7 @@ export class BackendStack extends cdk.Stack {
         }),
         environment: {
           ENV: environment,
-          // データベース接続情報
+          // Database connection information
           ...(databaseConfig.environmentVariables || {}),
         },
         secrets: databaseConfig.secrets,
@@ -228,7 +226,7 @@ export class BackendStack extends cdk.Stack {
       console.log(`ℹ️ No database detected - migration task will be no-op`);
     }
 
-    // アプリケーション用コンテナを追加
+    // Add application container
     const container = taskDefinition.addContainer('backend-container', {
       image: ecs.ContainerImage.fromEcrRepository(this.ecrRepository, imageTag),
       containerName: 'fastapi-backend',
@@ -241,9 +239,9 @@ export class BackendStack extends cdk.Stack {
         PORT: containerPort.toString(),
         SKIP_MIGRATIONS: 'true', // Skip migrations in app container
         DEPLOYMENT_TIMESTAMP: new Date().toISOString(), // Track deployment time
-        // CORS設定（ドメインベース）
+        // CORS configuration (domain-based)
         ...this.buildCorsEnvironmentConfig(environment, props.domainName),
-        // データベース接続情報
+        // Database connection information
         ...(databaseConfig.environmentVariables || {}),
       },
       secrets: databaseConfig.secrets,
@@ -263,14 +261,14 @@ export class BackendStack extends cdk.Stack {
       protocol: ecs.Protocol.TCP,
     });
 
-    // Application Load Balancerを作成
+    // Create Application Load Balancer
     this.loadBalancer = new elbv2.ApplicationLoadBalancer(this, 'BackendLoadBalancer', {
       vpc: vpc,
       internetFacing: true,
       loadBalancerName: `${this.projectName}-${environment}-backend-alb`,
     });
 
-    // ターゲットグループを作成
+    // Create target group
     const targetGroup = new elbv2.ApplicationTargetGroup(this, 'BackendTargetGroup', {
       port: containerPort,
       protocol: elbv2.ApplicationProtocol.HTTP,
@@ -290,44 +288,35 @@ export class BackendStack extends cdk.Stack {
       },
     });
 
-    // サブネット設定を環境に応じて決定
-    const hasPrivateSubnets = vpc.privateSubnets.length > 0;
-    const subnetConfig = hasPrivateSubnets 
-      ? {
-          subnetType: ec2.SubnetType.PRIVATE_WITH_EGRESS, // プライベートサブネットを使用（VPCエンドポイントアクセス用）
-          assignPublicIp: false
-        }
-      : {
-          subnetType: ec2.SubnetType.PUBLIC, // フォールバック：パブリックサブネット（minimal構成用）
-          assignPublicIp: true
-        };
+    console.log(`🔧 ECS service network configuration: ${fargateServiceDomain.getSubnetConfigDescription()}`);
 
-    console.log(`🔧 ECS service network configuration: ${hasPrivateSubnets ? 'Private subnets with VPC endpoints' : 'Public subnets (minimal cost)'}`);
-
-    // ECS Fargateサービスを作成
+    // Create ECS Fargate service (domain-based)
     this.service = new ecs.FargateService(this, 'BackendService', {
       cluster: this.cluster,
       taskDefinition: taskDefinition,
-      serviceName: createEcsServiceName(this.projectName, environment),
-      desiredCount: finalDesiredCount,
-      assignPublicIp: subnetConfig.assignPublicIp,
+      serviceName: fargateServiceDomain.getServiceName(),
+      desiredCount: fargateServiceDomain.desiredCount,
+      assignPublicIp: fargateServiceDomain.assignPublicIp,
       vpcSubnets: {
-        subnetType: subnetConfig.subnetType,
+        subnetType: fargateServiceDomain.subnetType,
       },
-      securityGroups: [ecsTaskSecurityGroup], // セキュリティグループを適用
-      enableExecuteCommand: true,
-      minHealthyPercent: 50, // Keep some instances healthy during deployment
-      maxHealthyPercent: 200, // Allow scaling during deployment
-      circuitBreaker: { rollback: true }, // Enable automatic rollback
-      healthCheckGracePeriod: cdk.Duration.seconds(180), // Increased grace period for DB startup
+      securityGroups: [ecsTaskSecurityGroup],
+      enableExecuteCommand: fargateServiceDomain.enableExecuteCommand,
+      minHealthyPercent: fargateServiceDomain.minHealthyPercent,
+      maxHealthyPercent: fargateServiceDomain.maxHealthyPercent,
+      circuitBreaker: { 
+        enable: fargateServiceDomain.circuitBreakerEnabled,
+        rollback: fargateServiceDomain.circuitBreakerRollback 
+      },
+      healthCheckGracePeriod: fargateServiceDomain.healthCheckGracePeriod,
     });
 
-    // サービスをターゲットグループに関連付け
+    // Associate service with target group
     this.service.attachToApplicationTargetGroup(targetGroup);
 
-    // リスナーを設定
+    // Configure listeners
     if (this.certificateArn && props.domainName) {
-      // HTTPSリスナー
+      // HTTPS listener
       const httpsListener = this.loadBalancer.addListener('HttpsListener', {
         port: 443,
         protocol: elbv2.ApplicationProtocol.HTTPS,
@@ -339,7 +328,7 @@ export class BackendStack extends cdk.Stack {
         defaultTargetGroups: [targetGroup],
       });
 
-      // HTTPからHTTPSへのリダイレクト
+      // HTTP to HTTPS redirect
       this.loadBalancer.addListener('HttpListener', {
         port: 80,
         protocol: elbv2.ApplicationProtocol.HTTP,
@@ -350,17 +339,17 @@ export class BackendStack extends cdk.Stack {
         }),
       });
 
-      // Route53レコードを作成
+      // Create Route53 record
       if (this.hostedZone) {
         const hostedZone = this.hostedZone;
         new route53.ARecord(this, 'BackendAliasRecord', {
           zone: hostedZone,
-          recordName: props.domainName.split('.')[0], // サブドメイン部分を取得
+          recordName: props.domainName.split('.')[0], // Get subdomain part
           target: route53.RecordTarget.fromAlias(new route53targets.LoadBalancerTarget(this.loadBalancer)),
         });
       }
     } else {
-      // HTTPリスナーのみ
+      // HTTP listener only
       this.loadBalancer.addListener('HttpListener', {
         port: 80,
         protocol: elbv2.ApplicationProtocol.HTTP,
@@ -368,7 +357,7 @@ export class BackendStack extends cdk.Stack {
       });
     }
 
-    // 出力
+    // Outputs
     new cdk.CfnOutput(this, 'LoadBalancerDNS', {
       value: this.loadBalancer.loadBalancerDnsName,
       description: 'Load Balancer DNS Name',
@@ -421,7 +410,7 @@ export class BackendStack extends cdk.Stack {
   }
 
   private hasImages(repositoryName: string): boolean {
-    // Context から明示的にイメージの存在を確認
+    // Explicitly check for image existence from Context
     const hasImages = this.node.tryGetContext('hasImages');
     
     if (hasImages === 'false' || hasImages === false) {
@@ -435,14 +424,14 @@ export class BackendStack extends cdk.Stack {
       return true;
     }
     
-    // 新規リポジトリの場合
+    // For new repository
     console.log(`🏗️ New repository detected, defaulting to ECR-only mode`);
     console.log(`ℹ️ Use --context hasImages=true after pushing images`);
     return false;
   }
 
   private getVpc(environment: string): ec2.IVpc {
-    // NetworkStackで作成されたVPCを取得
+    // Get VPC created by NetworkStack
     return ec2.Vpc.fromLookup(this, 'ImportedVpc', {
       tags: createVpcLookupTags(this.projectName, environment),
     });
@@ -454,16 +443,16 @@ export class BackendStack extends cdk.Stack {
   }
 
   private setupSSLAndDomain(domainName: string): void {
-    // ドメインからルートドメインを抽出
+    // Extract root domain from domain
     const domainParts = domainName.split('.');
     const rootDomain = domainParts.slice(-2).join('.');
     
-    // Route53ホストゾーンを検索（fromLookupを使用）
+    // Search for Route53 hosted zone (using fromLookup)
     this.hostedZone = route53.HostedZone.fromLookup(this, 'SSLHostedZone', {
       domainName: rootDomain,
     });
 
-    // SSL証明書を作成（ホストゾーンを指定してDNS検証）
+    // Create SSL certificate (DNS validation with specified hosted zone)
     const sslCertificate = new certificatemanager.Certificate(this, 'BackendCertificate', {
       domainName: domainName,
       validation: certificatemanager.CertificateValidation.fromDns(this.hostedZone),
