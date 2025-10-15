@@ -1,0 +1,411 @@
+# ECSバックエンドデプロイ専用ワークフロー
+# 注意: このワークフローはECRイメージが既に存在することを前提としています
+# イメージビルドは「Build Backend Image」ワークフローで事前に実行してください
+
+name: Deploy Backend Stack
+
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: 'Environment to deploy to'
+        required: true
+        default: 'dev'
+        type: choice
+        options:
+          - dev
+          - stg
+          - prod
+      action:
+        description: 'Action to perform'
+        required: true
+        default: 'deploy'
+        type: choice
+        options:
+          - plan
+          - diff
+          - deploy
+          - destroy
+      update_only:
+        description: 'Update mode: Update ECS service only (skip infrastructure deployment)'
+        required: false
+        type: boolean
+        default: false
+      image_tag:
+        description: 'Image tag to deploy'
+        required: false
+        type: string
+        default: 'latest'
+      container_port:
+        description: 'Container port'
+        required: false
+        type: number
+        default: 8000
+      cpu:
+        description: 'CPU units (256 or 512)'
+        required: false
+        type: number
+        default: 256
+      memory:
+        description: 'Memory in MiB (512 or 1024)'
+        required: false
+        type: number
+        default: 512
+      desired_count:
+        description: 'Number of tasks to run'
+        required: false
+        type: number
+        default: 1
+      force_recreate:
+        description: 'Force recreate ECS service'
+        required: false
+        type: boolean
+        default: false
+  # Push triggers disabled to avoid dependency issues
+  # Use manual workflow dispatch only
+
+env:
+  AWS_REGION: ${{ secrets.AWS_REGION }}
+  ROOT_DOMAIN: ${{ secrets.ROOT_DOMAIN }}
+  PROJECT_NAME: ${{ secrets.PROJECT_NAME }}
+
+jobs:
+  # ECRイメージビルド（デプロイ時またはupdate_only時）
+  build-and-push:
+    name: Build & Push Image
+    runs-on: ubuntu-latest
+    if: |
+      (github.event_name == 'workflow_dispatch' && 
+       (github.event.inputs.action == 'deploy' || github.event.inputs.update_only == 'true'))
+    
+    permissions:
+      id-token: write
+      contents: read
+    
+    outputs:
+      image-uri: ${{ steps.build-image.outputs.image-uri }}
+      environment: ${{ steps.set-env.outputs.environment }}
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+      
+      - name: Set environment
+        id: set-env
+        run: |
+          echo "environment=${{ github.event.inputs.environment }}" >> $GITHUB_OUTPUT
+      
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_TO_ASSUME }}
+          aws-region: ${{ secrets.AWS_REGION }}
+          role-session-name: GitHubActions-Backend-Build-${{ steps.set-env.outputs.environment }}
+      
+      - name: Get ECR repository name
+        id: get-repository
+        run: |
+          STACK_NAME="${PROJECT_NAME}-${{ steps.set-env.outputs.environment }}-BackendStack"
+          
+          # CloudFormationスタックからECRリポジトリ名を取得
+          REPOSITORY_NAME=$(aws cloudformation describe-stacks \
+            --stack-name $STACK_NAME \
+            --query 'Stacks[0].Outputs[?OutputKey==`ECRRepositoryName`].OutputValue' \
+            --output text 2>/dev/null || echo "")
+          
+          if [ -z "$REPOSITORY_NAME" ] || [ "$REPOSITORY_NAME" = "None" ]; then
+            echo "⚠️ ECR repository not found - will be created during deployment"
+            REPOSITORY_NAME="${PROJECT_NAME}-${{ steps.set-env.outputs.environment }}-backend"
+          fi
+          
+          echo "repository-name=$REPOSITORY_NAME" >> $GITHUB_OUTPUT
+          echo "ECR Repository: $REPOSITORY_NAME"
+      
+      - name: Login to Amazon ECR
+        id: login-ecr
+        uses: aws-actions/amazon-ecr-login@v2
+      
+      - name: Build and push image
+        id: build-image
+        run: |
+          cd backend
+          
+          ECR_REPOSITORY="${{ steps.get-repository.outputs.repository-name }}"
+          ECR_REGISTRY="${{ steps.login-ecr.outputs.registry }}"
+          
+          # イメージタグの決定
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ -n "${{ github.event.inputs.image_tag }}" ]; then
+            IMAGE_TAG="${{ github.event.inputs.image_tag }}"
+          else
+            IMAGE_TAG="${{ github.sha }}"
+          fi
+          
+          echo "=== Building Docker image ==="
+          echo "Repository: $ECR_REPOSITORY"
+          echo "Registry: $ECR_REGISTRY"
+          echo "Image Tag: $IMAGE_TAG"
+          
+          # Docker イメージをビルド
+          docker build -f dockers/Dockerfile.prod -t $ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG .
+          docker tag $ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG $ECR_REGISTRY/$ECR_REPOSITORY:latest
+          
+          echo "=== Pushing to ECR ==="
+          docker push $ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG || {
+            echo "❌ Push failed - ECR repository may not exist yet"
+            echo "Will be created during stack deployment"
+            exit 0
+          }
+          docker push $ECR_REGISTRY/$ECR_REPOSITORY:latest || echo "Latest tag push failed (acceptable)"
+          
+          echo "image-uri=$ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG" >> $GITHUB_OUTPUT
+          echo "=== Image pushed successfully ==="
+          echo "Image URI: $ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG"
+
+  # ECSスタックのデプロイ・管理
+  deploy-backend-stack:
+    name: Backend Stack ${{ github.event.inputs.action || 'deploy' }}
+    runs-on: ubuntu-latest
+    if: |
+      github.event_name == 'workflow_dispatch' && 
+      github.event.inputs.update_only != 'true' &&
+      (github.event.inputs.action == 'destroy' || 
+       github.event.inputs.action == 'plan' || 
+       github.event.inputs.action == 'diff' ||
+       github.event.inputs.action == 'deploy')
+    environment: ${{ github.event.inputs.environment == 'prod' && 'production' || 'staging' }}
+    needs: [build-and-push]
+    
+    permissions:
+      id-token: write
+      contents: read
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+      
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '18'
+          cache: 'npm'
+          cache-dependency-path: 'iac/package-lock.json'
+      
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_TO_ASSUME }}
+          aws-region: ${{ secrets.AWS_REGION }}
+          role-session-name: GitHubActions-Backend-Deploy-${{ github.event.inputs.environment }}
+      
+      - name: Install dependencies
+        run: |
+          cd iac
+          npm ci
+      
+      - name: CDK Bootstrap (if needed)
+        run: |
+          cd iac
+          echo "=== Checking CDK Bootstrap ==="
+          if ! aws cloudformation describe-stacks --stack-name CDKToolkit >/dev/null 2>&1; then
+            echo "🚀 Bootstrapping CDK..."
+            npx cdk bootstrap aws://$(aws sts get-caller-identity --query Account --output text)/${{ secrets.AWS_REGION }}
+          else
+            echo "✅ CDK already bootstrapped"
+          fi
+      
+      - name: CDK Plan/Diff
+        if: github.event.inputs.action == 'plan' || github.event.inputs.action == 'diff'
+        run: |
+          cd iac
+          echo "=== CDK ${{ github.event.inputs.action }} ==="
+          
+          CONTEXTS="--context environment=${{ github.event.inputs.environment }} --context costLevel=standard --context rootDomain=${{ secrets.ROOT_DOMAIN }} --context containerPort=${{ github.event.inputs.container_port || 8000 }} --context hasImages=true"
+          
+          if [ "${{ github.event.inputs.action }}" = "plan" ]; then
+            npx cdk diff --app "npx ts-node bin/backend.ts" $CONTEXTS
+          else
+            npx cdk diff --app "npx ts-node bin/backend.ts" $CONTEXTS
+          fi
+      
+      - name: CDK Deploy
+        if: github.event.inputs.action == 'deploy'
+        run: |
+          cd iac
+          echo "=== Deploying Backend Stack ==="
+          
+          ENVIRONMENT="${{ github.event.inputs.environment }}"
+          CONTAINER_PORT="${{ github.event.inputs.container_port || 8000 }}"
+          CPU="${{ github.event.inputs.cpu || 256 }}"
+          MEMORY="${{ github.event.inputs.memory || 512 }}"
+          DESIRED_COUNT="${{ github.event.inputs.desired_count || 1 }}"
+          IMAGE_TAG="${{ github.event.inputs.image_tag || 'latest' }}"
+          
+          CONTEXTS="--context environment=$ENVIRONMENT --context costLevel=standard --context rootDomain=${{ secrets.ROOT_DOMAIN }} --context containerPort=$CONTAINER_PORT --context hasImages=true --context cpu=$CPU --context memory=$MEMORY --context desiredCount=$DESIRED_COUNT --context imageTag=$IMAGE_TAG"
+          
+          echo "Context parameters: $CONTEXTS"
+          
+          # Force recreate の場合
+          if [ "${{ github.event.inputs.force_recreate }}" = "true" ]; then
+            echo "🔄 Force recreate enabled"
+            CONTEXTS="$CONTEXTS --context forceRecreate=true"
+          fi
+          
+          npx cdk deploy --app "npx ts-node bin/backend.ts" $CONTEXTS --require-approval never
+      
+      - name: CDK Destroy
+        if: github.event.inputs.action == 'destroy'
+        run: |
+          cd iac
+          echo "=== Destroying Backend Stack ==="
+          npx cdk destroy --app "npx ts-node bin/backend.ts" \
+            --context environment=${{ github.event.inputs.environment }} \
+            --force
+
+  # ECSサービス更新（update_onlyモード）
+  update-ecs-service:
+    name: Update ECS Service
+    runs-on: ubuntu-latest
+    if: github.event.inputs.update_only == 'true'
+    needs: [build-and-push]
+    
+    permissions:
+      id-token: write
+      contents: read
+    
+    steps:
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_TO_ASSUME }}
+          aws-region: ${{ secrets.AWS_REGION }}
+          role-session-name: GitHubActions-Backend-Update-${{ github.event.inputs.environment }}
+      
+      - name: Update ECS Service
+        run: |
+          CLUSTER_NAME="${PROJECT_NAME}-${{ github.event.inputs.environment }}-backend-cluster"
+          SERVICE_NAME="${PROJECT_NAME}-${{ github.event.inputs.environment }}-backend-service"
+          
+          echo "=== Updating ECS Service ==="
+          echo "Cluster: $CLUSTER_NAME"
+          echo "Service: $SERVICE_NAME"
+          
+          # 強制的に新しいデプロイメントを実行
+          aws ecs update-service \
+            --cluster $CLUSTER_NAME \
+            --service $SERVICE_NAME \
+            --force-new-deployment
+          
+          echo "✅ ECS service update initiated"
+          echo "🔄 Deployment in progress..."
+          echo "💡 Note: Service will use the latest image from ECR"
+
+  # マイグレーション実行
+  run-migrations:
+    name: Run Database Migrations
+    runs-on: ubuntu-latest
+    if: |
+      needs.deploy-backend-stack.result == 'success' &&
+      github.event.inputs.action == 'deploy'
+    needs: [deploy-backend-stack]
+    
+    permissions:
+      id-token: write
+      contents: read
+    
+    steps:
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_TO_ASSUME }}
+          aws-region: ${{ secrets.AWS_REGION }}
+          role-session-name: GitHubActions-Backend-Migration-${{ github.event.inputs.environment }}
+      
+      - name: Run migrations
+        run: |
+          ENVIRONMENT="${{ github.event.inputs.environment }}"
+          STACK_NAME="${PROJECT_NAME}-${ENVIRONMENT}-BackendStack"
+          
+          # クラスター名とマイグレーションタスク定義を取得
+          CLUSTER_NAME=$(aws cloudformation describe-stacks \
+            --stack-name "$STACK_NAME" \
+            --query 'Stacks[0].Outputs[?OutputKey==`ClusterName`].OutputValue' \
+            --output text)
+          
+          MIGRATION_TASK_DEF=$(aws cloudformation describe-stacks \
+            --stack-name "$STACK_NAME" \
+            --query 'Stacks[0].Outputs[?OutputKey==`MigrationTaskDefinitionArn`].OutputValue' \
+            --output text)
+          
+          echo "📊 Configuration:"
+          echo "   Cluster: $CLUSTER_NAME"
+          echo "   Migration Task: $(basename $MIGRATION_TASK_DEF)"
+
+          # Check if database stack exists and is deployed
+          DATABASE_STACK_NAME="${PROJECT_NAME}-${ENVIRONMENT}-DatabaseStack"
+          DATABASE_STACK_STATUS=$(aws cloudformation describe-stacks \
+            --stack-name "$DATABASE_STACK_NAME" \
+            --query 'Stacks[0].StackStatus' \
+            --output text 2>/dev/null || echo "NOT_FOUND")
+          
+          if [ "$DATABASE_STACK_STATUS" != "CREATE_COMPLETE" ]; then
+            echo "ℹ️ Database stack not found or not ready - skipping migrations"
+            exit 0
+          fi
+          
+          echo "✅ Database stack is deployed - running migrations"
+          
+          # VPCとサブネット情報を取得
+          NETWORK_STACK_NAME="${PROJECT_NAME}-${ENVIRONMENT}-NetworkStack"
+          
+          # 一時的にすべての環境でパブリックサブネットを使用（Secrets Manager接続問題の回避）
+          SUBNET_IDS=$(aws cloudformation describe-stacks \
+            --stack-name "$NETWORK_STACK_NAME" \
+            --query 'Stacks[0].Outputs[?OutputKey==`PublicSubnetIds`].OutputValue' \
+            --output text)
+          ASSIGN_PUBLIC_IP="ENABLED"
+          
+          # ECSタスク用セキュリティグループIDを取得（Secrets Managerアクセス用）
+          SECURITY_GROUP_ID=$(aws cloudformation describe-stacks \
+            --stack-name "$STACK_NAME" \
+            --query 'Stacks[0].Outputs[?OutputKey==`EcsTaskSecurityGroupId`].OutputValue' \
+            --output text)
+          
+          echo "🔧 Using public subnets for all environments (temporary fix for Secrets Manager connectivity)"
+          
+          # カンマ区切りを配列に変換
+          SUBNETS=$(echo $SUBNET_IDS | tr ',' ' ')
+          FIRST_SUBNET=$(echo $SUBNETS | cut -d' ' -f1)
+          
+          echo "🚀 Running migrations..."
+          echo "   Subnet: $FIRST_SUBNET"
+          echo "   Security Group: $SECURITY_GROUP_ID"
+          echo "   Public IP: $ASSIGN_PUBLIC_IP"
+          
+          # マイグレーションタスクを実行
+          TASK_ARN=$(aws ecs run-task \
+            --cluster $CLUSTER_NAME \
+            --task-definition $MIGRATION_TASK_DEF \
+            --launch-type FARGATE \
+            --network-configuration "awsvpcConfiguration={subnets=[$FIRST_SUBNET],securityGroups=[$SECURITY_GROUP_ID],assignPublicIp=$ASSIGN_PUBLIC_IP}" \
+            --query 'tasks[0].taskArn' \
+            --output text)
+          
+          echo "⏳ Migration task started: $(basename $TASK_ARN)"
+          
+          # タスク完了を待機
+          echo "⏳ Waiting for migration to complete..."
+          aws ecs wait tasks-stopped --cluster $CLUSTER_NAME --tasks $TASK_ARN
+          
+          # 結果確認
+          EXIT_CODE=$(aws ecs describe-tasks \
+            --cluster $CLUSTER_NAME \
+            --tasks $TASK_ARN \
+            --query 'tasks[0].containers[0].exitCode' \
+            --output text)
+          
+          if [ "$EXIT_CODE" = "0" ]; then
+            echo "✅ Migrations completed successfully"
+          else
+            echo "❌ Migrations failed with exit code: $EXIT_CODE"
+            exit 1
+          fi

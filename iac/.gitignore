@@ -1,0 +1,8 @@
+*.js
+*.d.ts
+node_modules
+*.generated.ts
+dist
+cdk.out
+.cdk.staging
+.env 
