@@ -30,6 +30,7 @@
     "allowJs": false
   },
   "include": [
+    "index.ts",
     "bin/**/*.ts",
     "lib/**/*.ts"
   ],

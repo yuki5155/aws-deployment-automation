@@ -1,0 +1,192 @@
+name: Publish to NPM
+
+on:
+  workflow_dispatch:
+    inputs:
+      version-bump:
+        description: 'Version bump type (patch, minor, major) or specific version'
+        required: true
+        default: 'patch'
+        type: choice
+        options:
+          - patch
+          - minor
+          - major
+          - custom
+      custom-version:
+        description: 'Custom version (only if version-bump is custom)'
+        required: false
+        type: string
+  push:
+    tags:
+      - 'v*.*.*'
+
+env:
+  NODE_VERSION: '18'
+
+jobs:
+  publish:
+    name: Publish to NPM
+    runs-on: ubuntu-latest
+    
+    permissions:
+      contents: write
+      id-token: write
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          registry-url: 'https://registry.npmjs.org'
+          cache: 'npm'
+          cache-dependency-path: 'iac/package-lock.json'
+      
+      - name: Install dependencies
+        run: |
+          cd iac
+          npm ci
+      
+      - name: Build package
+        run: |
+          cd iac
+          npm run build
+      
+      - name: Run tests (if available)
+        run: |
+          cd iac
+          if npm run test --dry-run 2>/dev/null; then
+            npm test
+          else
+            echo "No tests defined, skipping..."
+          fi
+      
+      - name: Configure Git
+        if: github.event_name == 'workflow_dispatch'
+        run: |
+          git config --global user.name 'github-actions[bot]'
+          git config --global user.email 'github-actions[bot]@users.noreply.github.com'
+      
+      - name: Bump version (workflow_dispatch)
+        if: github.event_name == 'workflow_dispatch'
+        id: version-bump
+        run: |
+          cd iac
+          
+          if [ "${{ github.event.inputs.version-bump }}" = "custom" ]; then
+            if [ -z "${{ github.event.inputs.custom-version }}" ]; then
+              echo "❌ Custom version is required when version-bump is 'custom'"
+              exit 1
+            fi
+            npm version ${{ github.event.inputs.custom-version }} --no-git-tag-version
+          else
+            npm version ${{ github.event.inputs.version-bump }} --no-git-tag-version
+          fi
+          
+          NEW_VERSION=$(node -p "require('./package.json').version")
+          echo "new_version=$NEW_VERSION" >> $GITHUB_OUTPUT
+          echo "📦 New version: $NEW_VERSION"
+      
+      - name: Get version from tag
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
+        id: tag-version
+        run: |
+          TAG_VERSION=${GITHUB_REF#refs/tags/v}
+          echo "tag_version=$TAG_VERSION" >> $GITHUB_OUTPUT
+          echo "📦 Publishing version from tag: $TAG_VERSION"
+      
+      - name: Verify version matches tag
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
+        run: |
+          cd iac
+          PACKAGE_VERSION=$(node -p "require('./package.json').version")
+          TAG_VERSION=${{ steps.tag-version.outputs.tag_version }}
+          
+          if [ "$PACKAGE_VERSION" != "$TAG_VERSION" ]; then
+            echo "❌ Version mismatch!"
+            echo "Package version: $PACKAGE_VERSION"
+            echo "Tag version: $TAG_VERSION"
+            exit 1
+          fi
+          
+          echo "✅ Version matches tag: $PACKAGE_VERSION"
+      
+      - name: Publish to NPM
+        run: |
+          cd iac
+          
+          echo "🚀 Publishing to NPM..."
+          npm publish --access public
+          
+          PUBLISHED_VERSION=$(node -p "require('./package.json').version")
+          echo "✅ Successfully published version $PUBLISHED_VERSION to NPM"
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_AUTH_TOKEN }}
+      
+      - name: Commit version bump and create tag
+        if: github.event_name == 'workflow_dispatch'
+        run: |
+          NEW_VERSION=${{ steps.version-bump.outputs.new_version }}
+          
+          git add iac/package.json iac/package-lock.json
+          git commit -m "chore: bump version to $NEW_VERSION [skip ci]"
+          git tag "v$NEW_VERSION"
+          git push origin HEAD:${{ github.ref_name }}
+          git push origin "v$NEW_VERSION"
+          
+          echo "✅ Created and pushed tag v$NEW_VERSION"
+      
+      - name: Create GitHub Release
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const version = '${{ steps.version-bump.outputs.new_version }}';
+            
+            await github.rest.repos.createRelease({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              tag_name: `v${version}`,
+              name: `v${version}`,
+              body: `🚀 Release version ${version}\n\nPublished to NPM: https://www.npmjs.com/package/automation-deploy-template-iac`,
+              draft: false,
+              prerelease: false
+            });
+            
+            console.log(`✅ Created GitHub release for v${version}`);
+  
+  publish-success:
+    name: Publish Success Notification
+    runs-on: ubuntu-latest
+    needs: [publish]
+    if: success()
+    
+    steps:
+      - name: Show success message
+        run: |
+          echo "## 🎉 NPM Package Published Successfully!"
+          echo ""
+          echo "### 📦 Package Details:"
+          echo "- Package: automation-deploy-template-iac"
+          echo "- Registry: https://www.npmjs.com/package/automation-deploy-template-iac"
+          echo ""
+          echo "### ✅ What happened:"
+          echo "- Built TypeScript code"
+          echo "- Ran tests (if available)"
+          echo "- Published to NPM registry"
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "- Created git tag and GitHub release"
+            echo "- Version bump type: ${{ github.event.inputs.version-bump }}"
+          else
+            echo "- Published from git tag: ${{ github.ref }}"
+          fi
+          echo ""
+          echo "### 📚 Next Steps:"
+          echo "- Install package: npm install automation-deploy-template-iac"
+          echo "- View on NPM: https://www.npmjs.com/package/automation-deploy-template-iac"
+

@@ -1,12 +1,41 @@
 {
   "name": "automation-deploy-template-iac",
   "version": "0.1.0",
+  "description": "AWS CDK Infrastructure as Code templates for deploying full-stack applications with FastAPI backend, Vue.js frontend, and automated deployment",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
   "bin": {
     "network": "dist/bin/network.js",
     "database": "dist/bin/database.js",
     "backend": "dist/bin/backend.js",
     "frontend": "dist/bin/frontend.js"
   },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "keywords": [
+    "aws",
+    "cdk",
+    "infrastructure",
+    "iac",
+    "deployment",
+    "automation",
+    "fastapi",
+    "vue",
+    "ecs",
+    "fargate",
+    "rds",
+    "cloudfront",
+    "s3"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/yourusername/automation-deploy-template.git"
+  },
+  "author": "Yuki Asano",
+  "license": "MIT",
   "scripts": {
     "build": "tsc && npm run copy-files",
     "copy-files": "mkdir -p bin lib && (test -d dist/bin && cp -f dist/bin/*.js dist/bin/*.d.ts bin/ || echo 'No bin files to copy') && (test -d dist/lib && cp -rf dist/lib/* lib/ || echo 'No lib files to copy')",
