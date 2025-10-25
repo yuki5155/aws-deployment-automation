@@ -12,9 +12,6 @@ on:
           - patch
           - minor
           - major
-  push:
-    tags:
-      - 'v*.*.*'
 
 env:
   NODE_VERSION: '18'
@@ -62,13 +59,11 @@ jobs:
           fi
       
       - name: Configure Git
-        if: github.event_name == 'workflow_dispatch'
         run: |
           git config --global user.name 'github-actions[bot]'
           git config --global user.email 'github-actions[bot]@users.noreply.github.com'
       
-      - name: Bump version (workflow_dispatch)
-        if: github.event_name == 'workflow_dispatch'
+      - name: Bump version
         id: version-bump
         run: |
           cd iac
@@ -78,30 +73,6 @@ jobs:
           NEW_VERSION=$(node -p "require('./package.json').version")
           echo "new_version=$NEW_VERSION" >> $GITHUB_OUTPUT
           echo "📦 New version: $NEW_VERSION"
-      
-      - name: Get version from tag
-        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
-        id: tag-version
-        run: |
-          TAG_VERSION=${GITHUB_REF#refs/tags/v}
-          echo "tag_version=$TAG_VERSION" >> $GITHUB_OUTPUT
-          echo "📦 Publishing version from tag: $TAG_VERSION"
-      
-      - name: Verify version matches tag
-        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
-        run: |
-          cd iac
-          PACKAGE_VERSION=$(node -p "require('./package.json').version")
-          TAG_VERSION=${{ steps.tag-version.outputs.tag_version }}
-          
-          if [ "$PACKAGE_VERSION" != "$TAG_VERSION" ]; then
-            echo "❌ Version mismatch!"
-            echo "Package version: $PACKAGE_VERSION"
-            echo "Tag version: $TAG_VERSION"
-            exit 1
-          fi
-          
-          echo "✅ Version matches tag: $PACKAGE_VERSION"
       
       - name: Publish to NPM
         run: |
@@ -116,7 +87,6 @@ jobs:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_AUTH_TOKEN }}
       
       - name: Commit version bump and create tag
-        if: github.event_name == 'workflow_dispatch'
         run: |
           NEW_VERSION=${{ steps.version-bump.outputs.new_version }}
           
@@ -129,7 +99,6 @@ jobs:
           echo "✅ Created and pushed tag v$NEW_VERSION"
       
       - name: Create GitHub Release
-        if: github.event_name == 'workflow_dispatch'
         uses: actions/github-script@v7
         with:
           script: |
@@ -166,12 +135,8 @@ jobs:
           echo "- Built TypeScript code"
           echo "- Ran tests (if available)"
           echo "- Published to NPM registry"
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            echo "- Created git tag and GitHub release"
-            echo "- Version bump type: ${{ github.event.inputs.version-bump }}"
-          else
-            echo "- Published from git tag: ${{ github.ref }}"
-          fi
+          echo "- Created git tag and GitHub release"
+          echo "- Version bump type: ${{ github.event.inputs.version-bump }}"
           echo ""
           echo "### 📚 Next Steps:"
           echo "- Install package: npm install automation-deploy-template-iac"
