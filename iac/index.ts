@@ -12,3 +12,7 @@ export function getGreeting(name?: string): string {
   return name ? `Hello, ${name}!` : 'Hello!';
 }
 
+// Network Stack
+export { NetworkStack } from './lib/network-stack';
+export type { NetworkStackProps } from './lib/network-stack';
+
