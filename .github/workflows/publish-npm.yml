@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       version-bump:
-        description: 'Version bump type (patch, minor, major) or specific version'
+        description: 'Version bump type'
         required: true
         default: 'patch'
         type: choice
@@ -12,11 +12,6 @@ on:
           - patch
           - minor
           - major
-          - custom
-      custom-version:
-        description: 'Custom version (only if version-bump is custom)'
-        required: false
-        type: string
   push:
     tags:
       - 'v*.*.*'
@@ -78,15 +73,7 @@ jobs:
         run: |
           cd iac
           
-          if [ "${{ github.event.inputs.version-bump }}" = "custom" ]; then
-            if [ -z "${{ github.event.inputs.custom-version }}" ]; then
-              echo "❌ Custom version is required when version-bump is 'custom'"
-              exit 1
-            fi
-            npm version ${{ github.event.inputs.custom-version }} --no-git-tag-version
-          else
-            npm version ${{ github.event.inputs.version-bump }} --no-git-tag-version
-          fi
+          npm version ${{ github.event.inputs.version-bump }} --no-git-tag-version
           
           NEW_VERSION=$(node -p "require('./package.json').version")
           echo "new_version=$NEW_VERSION" >> $GITHUB_OUTPUT
