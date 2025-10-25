@@ -40,6 +40,82 @@ automation-deploy-template/
   - Database Stack (RDS PostgreSQL)
   - Backend Stack (ECS Fargate, ECR)
   - Frontend Stack (S3, CloudFront)
+- **NPM Package:** Published as `automation-deploy-template-iac` for reuse
+
+## Using the NPM Package
+
+The infrastructure components are published as an npm package, allowing you to use them in your own projects without cloning this repository.
+
+### Installation
+
+```bash
+npm install automation-deploy-template-iac
+```
+
+### Usage Example
+
+Create a CDK app using the published stacks:
+
+```typescript
+#!/usr/bin/env node
+import * as cdk from 'aws-cdk-lib';
+import { NetworkStack } from 'automation-deploy-template-iac';
+
+const app = new cdk.App();
+
+new NetworkStack(app, 'MyNetworkStack', {
+  environment: 'prod',
+  costLevel: 'standard',
+  projectName: 'my-project',
+  env: {
+    account: process.env.CDK_DEFAULT_ACCOUNT,
+    region: process.env.CDK_DEFAULT_REGION,
+  }
+});
+
+app.synth();
+```
+
+### Available Exports
+
+The package exports:
+
+- **Stacks**: `NetworkStack`, `DatabaseStack`, `BackendStack`, `FrontendStack`
+- **Constructs**: ECS, ECR, IAM role services
+- **Utilities**: CORS configuration, domain utilities, frontend environment utils
+- **Helper Functions**: `hello()`, `getGreeting()`
+
+### Example Project Structure
+
+```bash
+my-project/
+├── bin/
+│   └── app.ts          # CDK app entry point
+├── package.json
+├── tsconfig.json
+└── cdk.json
+```
+
+**package.json:**
+```json
+{
+  "dependencies": {
+    "automation-deploy-template-iac": "^0.1.2",
+    "aws-cdk-lib": "^2.150.0",
+    "constructs": "^10.0.0"
+  }
+}
+```
+
+### Deployment
+
+```bash
+npm install
+npx cdk synth
+npx cdk deploy
+```
+
+See the `iac-lib-test/` directory for a complete working example.
 
 ## Quick Start
 
@@ -127,9 +203,40 @@ To remove the backend stack, delete it manually using AWS CLI:
 aws cloudformation delete-stack --stack-name YOUR_PROJECT_NAME-ENVIRONMENT-BackendStack
 ```
 
+## NPM Package
+
+The infrastructure code is published on npm:
+
+- **Package Name:** `automation-deploy-template-iac`
+- **NPM Registry:** https://www.npmjs.com/package/automation-deploy-template-iac
+- **Latest Version:** Check npm for the latest version
+- **Installation:** `npm install automation-deploy-template-iac`
+
+### Publishing Updates
+
+To publish a new version of the infrastructure package:
+
+1. Update code in `iac/` directory
+2. Run GitHub Actions workflow: **"Publish to NPM"**
+3. Select version bump type (patch/minor/major)
+4. The workflow will build, test, and publish automatically
+
+Or manually:
+```bash
+cd iac
+npm run build
+npm version patch
+npm publish
+```
+
 ## Contributing
 
 This is a template project. Feel free to fork and customize for your needs.
+
+If you want to contribute to the npm package, please:
+1. Make changes in the `iac/` directory
+2. Test using the `iac-lib-test/` example project
+3. Submit a pull request
 
 ## License
 
@@ -138,3 +245,11 @@ This project is licensed under the MIT License - see the [LICENSE](LICENSE) file
 ## Support
 
 For issues and questions, please refer to the relevant documentation guides listed above.
+
+### Resources
+
+- [NPM Package](https://www.npmjs.com/package/automation-deploy-template-iac)
+- [AWS CDK Documentation](https://docs.aws.amazon.com/cdk/)
+- [Backend Migration Guide](backend/MIGRATION_GUIDE.md)
+- [Frontend Deployment Guide](iac/FRONTEND_DEPLOYMENT_README.md)
+- [Database Deployment Guide](iac/DATABASE_DEPLOYMENT_README.md)
