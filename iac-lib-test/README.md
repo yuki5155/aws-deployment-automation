@@ -16,18 +16,43 @@ This directory demonstrates and tests the published `automation-deploy-template-
 ✅ CDK synthesis with the imported stacks  
 ✅ CloudFormation deployment to AWS  
 
-## Setup
+## Initial Setup
 
-```bash
-cd iac-lib-test
-npm install
-```
+### Prerequisites
+- Node.js 18+ installed
+- AWS CLI configured with credentials
+- AWS account with appropriate permissions
 
-This will install:
-- `automation-deploy-template-iac` - The published infrastructure package
-- `aws-cdk-lib` - AWS CDK library
-- `constructs` - CDK constructs library
-- Development dependencies for TypeScript
+### First Time Setup
+
+1. **Clone the repository** (if not already done)
+   ```bash
+   git clone <repository-url>
+   cd automation-deploy-template/iac-lib-test
+   ```
+
+2. **Install dependencies**
+   ```bash
+   npm install
+   ```
+
+   This will install:
+   - `automation-deploy-template-iac` - The published infrastructure package
+   - `aws-cdk-lib` - AWS CDK library
+   - `constructs` - CDK constructs library
+   - Development dependencies for TypeScript
+
+3. **Verify AWS credentials**
+   ```bash
+   aws sts get-caller-identity
+   ```
+
+4. **Bootstrap CDK** (if not already done)
+   ```bash
+   npx cdk bootstrap
+   ```
+
+Now you're ready to deploy!
 
 ## Available Test Stacks
 
