@@ -77,13 +77,14 @@ jobs:
           
           ENVIRONMENT=${{ github.event.inputs.environment || 'dev' }}
           
-          CONTEXTS="--app 'npx ts-node --prefer-ts-exts bin/test-backend-ecr-only.ts' --context environment=$ENVIRONMENT --context projectName=${{ env.PROJECT_NAME }}"
-          
-          echo "Context parameters: $CONTEXTS"
           echo "📦 Using automation-deploy-template-iac from npm"
           echo "🏗️ ECR-only mode: Will create ECR repository but skip ECS services"
           
-          npx cdk deploy $CONTEXTS --require-approval never
+          npx cdk deploy \
+            --app "npx ts-node --prefer-ts-exts bin/test-backend-ecr-only.ts" \
+            --context environment=$ENVIRONMENT \
+            --context projectName=${{ env.PROJECT_NAME }} \
+            --require-approval never
           
           echo "✅ Backend Stack (ECR Only) deployed successfully"
   
