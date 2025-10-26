@@ -80,10 +80,25 @@ app.synth();
 
 The package exports:
 
-- **Stacks**: `NetworkStack`, `DatabaseStack`, `BackendStack`, `FrontendStack`
-- **Constructs**: ECS, ECR, IAM role services
-- **Utilities**: CORS configuration, domain utilities, frontend environment utils
-- **Helper Functions**: `hello()`, `getGreeting()`
+**Main CDK Stacks:**
+- `NetworkStack` - VPC, subnets, security groups, VPC endpoints
+- `DatabaseStack` - RDS Aurora Serverless PostgreSQL
+- `BackendStack` - ECS Fargate, ECR, ALB, task definitions
+- `FrontendStack` - S3, CloudFront, Route53
+
+**Utility Functions:**
+- CORS utilities: `getCorsEnvironmentConfig()`, `buildCorsDomainsForEnvironment()`
+- Domain utilities: `extractRootDomain()`
+- Frontend utilities: `generateFrontendEnvironmentVariables()`, `generateEnvironmentDescription()`
+- CloudFormation SDK: `CloudformationSdkUtils`
+
+**Configuration & Constants:**
+- Stack types, resource naming functions
+- Environment configuration
+- IAM policy defaults
+
+**RDS Operations:**
+- `RdsRequests` - Helper for RDS database operations
 
 ### Example Project Structure
 
