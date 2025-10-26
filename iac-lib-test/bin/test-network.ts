@@ -1,36 +1,50 @@
 #!/usr/bin/env node
 import 'source-map-support/register';
 import * as cdk from 'aws-cdk-lib';
-import { NetworkStack } from 'automation-deploy-template-iac';
+import { 
+  NetworkStack,
+  getEnvironment,
+  getCostLevel,
+  getCdkDefaultAccount,
+  getCdkDefaultRegion,
+  validateCostLevel,
+  STACK_TYPES,
+  createStackName,
+  createDefaultTags
+} from 'automation-deploy-template-iac';
 
 const app = new cdk.App();
 
-// Get context parameters
-const environment = app.node.tryGetContext('environment') || 'dev';
-const costLevel = app.node.tryGetContext('costLevel') || 'standard';
+// Use helper functions from the published package
 const projectName = app.node.tryGetContext('projectName') || 'test-lib';
+const environment = getEnvironment(app);
+const costLevel = getCostLevel(app);
+const stackName = createStackName(projectName, environment, STACK_TYPES.NETWORK);
+
+// Validation
+validateCostLevel(costLevel);
 
 console.log('=== Deploying Network Stack from NPM Package ===');
+console.log(`Project Name: ${projectName}`);
 console.log(`Environment: ${environment}`);
 console.log(`Cost Level: ${costLevel}`);
-console.log(`Project Name: ${projectName}`);
+console.log(`Stack Name: ${stackName}`);
 
-// Create Network Stack using the published npm package
-new NetworkStack(app, `${projectName}-${environment}-NetworkStack-Test`, {
-  environment,
-  costLevel: costLevel as 'minimal' | 'standard' | 'high-availability',
-  projectName,
-  env: {
-    account: process.env.CDK_DEFAULT_ACCOUNT,
-    region: process.env.CDK_DEFAULT_REGION,
-  },
-  tags: {
-    Environment: environment,
-    Project: projectName,
-    ManagedBy: 'CDK',
-    Source: 'NPM-Package-Test'
-  }
-});
+try {
+  // Create Network Stack using the published npm package
+  new NetworkStack(app, stackName, {
+    projectName,
+    costLevel: costLevel as 'minimal' | 'standard' | 'high-availability',
+    environment,
+    env: { 
+      account: getCdkDefaultAccount(), 
+      region: getCdkDefaultRegion() 
+    },
+    tags: createDefaultTags(projectName, environment, STACK_TYPES.NETWORK, costLevel)
+  });
 
-app.synth();
-
+  console.log(`✅ Successfully created ${stackName} with cost level: ${costLevel}`);
+} catch (error) {
+  console.error('❌ Failed to create NetworkStack:', (error as Error).message);
+  process.exit(1);
+}

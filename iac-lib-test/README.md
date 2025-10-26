@@ -4,15 +4,16 @@ This directory demonstrates and tests the published `automation-deploy-template-
 
 ## Purpose
 
-- Tests that the NetworkStack can be deployed using the published npm library
+- Tests that all stacks can be deployed using the published npm library
 - Serves as a working example for users of the npm package
 - Validates the package exports are correct and functional
 
 ## What This Tests
 
 ✅ NPM package installation  
-✅ NetworkStack import from the published package  
-✅ CDK synthesis with the imported stack  
+✅ All Stack imports from the published package (Network, Database, Backend, Frontend)  
+✅ Helper function imports (getEnvironment, getCostLevel, createStackName, etc.)  
+✅ CDK synthesis with the imported stacks  
 ✅ CloudFormation deployment to AWS  
 
 ## Setup
@@ -28,43 +29,85 @@ This will install:
 - `constructs` - CDK constructs library
 - Development dependencies for TypeScript
 
+## Available Test Stacks
+
+This test project includes tests for all four main stacks:
+
+1. **Network Stack** (`bin/test-network.ts`)
+2. **Database Stack** (`bin/test-database.ts`)
+3. **Backend Stack** (`bin/test-backend.ts`)
+4. **Frontend Stack** (`bin/test-frontend.ts`)
+
 ## Test Locally
 
-### 1. Synthesize CloudFormation Template
+### 1. Network Stack
 
 ```bash
-npx cdk synth --context environment=dev --context projectName=test-lib --context costLevel=minimal
-```
+# Synthesize
+npx cdk synth --app 'npx ts-node --prefer-ts-exts bin/test-network.ts' \
+  --context environment=dev \
+  --context projectName=test-lib \
+  --context costLevel=minimal
 
-This generates CloudFormation templates without deploying.
-
-### 2. Deploy to AWS
-
-**Prerequisites:**
-- AWS credentials configured (`aws configure`)
-- Sufficient AWS permissions to create VPC resources
-
-```bash
-npx cdk deploy \
+# Deploy
+npx cdk deploy --app 'npx ts-node --prefer-ts-exts bin/test-network.ts' \
   --context environment=dev \
   --context projectName=test-lib \
   --context costLevel=minimal \
   --require-approval never
 ```
 
-**Context Parameters:**
-- `environment`: dev, stg, or prod
-- `projectName`: Name prefix for resources
-- `costLevel`: minimal, standard, or high-availability
-
-### 3. View Stack Outputs
+### 2. Database Stack
 
 ```bash
-aws cloudformation describe-stacks \
-  --stack-name test-lib-dev-NetworkStack-Test \
-  --query 'Stacks[0].Outputs' \
-  --output table
+# Synthesize
+npx cdk synth --app 'npx ts-node --prefer-ts-exts bin/test-database.ts' \
+  --context environment=dev \
+  --context projectName=test-lib
+
+# Deploy
+npx cdk deploy --app 'npx ts-node --prefer-ts-exts bin/test-database.ts' \
+  --context environment=dev \
+  --context projectName=test-lib \
+  --require-approval never
 ```
+
+### 3. Backend Stack
+
+```bash
+# Synthesize (requires Database Stack to be deployed first)
+npx cdk synth --app 'npx ts-node --prefer-ts-exts bin/test-backend.ts' \
+  --context environment=dev \
+  --context projectName=test-lib
+
+# Deploy
+npx cdk deploy --app 'npx ts-node --prefer-ts-exts bin/test-backend.ts' \
+  --context environment=dev \
+  --context projectName=test-lib \
+  --require-approval never
+```
+
+### 4. Frontend Stack
+
+```bash
+# Synthesize
+npx cdk synth --app 'npx ts-node --prefer-ts-exts bin/test-frontend.ts' \
+  --context environment=dev \
+  --context projectName=test-lib \
+  --context costLevel=minimal
+
+# Deploy
+npx cdk deploy --app 'npx ts-node --prefer-ts-exts bin/test-frontend.ts' \
+  --context environment=dev \
+  --context projectName=test-lib \
+  --context costLevel=minimal \
+  --require-approval never
+```
+
+**Common Context Parameters:**
+- `environment`: dev, stg, or prod
+- `projectName`: Name prefix for resources
+- `costLevel`: minimal, standard, or high-availability (Network & Frontend only)
 
 ## Cleanup
 
@@ -78,28 +121,42 @@ npx cdk destroy \
 
 ## GitHub Actions
 
-The test deployment is automated via GitHub Actions workflow: `.github/workflows/test-network-stack.yml`
+The test deployments are automated via GitHub Actions workflows:
 
-**To run the workflow:**
+- `.github/workflows/test-network-stack.yml` - Network Stack
+- `.github/workflows/test-database-stack.yml` - Database Stack
+- `.github/workflows/test-backend-stack.yml` - Backend Stack
+- `.github/workflows/test-frontend-stack.yml` - Frontend Stack
+
+**To run a workflow:**
 1. Go to **Actions** tab in GitHub
-2. Select **"Test Network Stack (NPM Package)"**
+2. Select the desired test workflow
 3. Click **"Run workflow"**
-4. Select parameters:
+4. Select parameters (varies by stack):
    - Environment: dev/stg/prod
-   - Cost level: minimal/standard/high-availability
+   - Cost level: minimal/standard/high-availability (Network & Frontend)
    - Action: deploy/destroy/synth
+
+**Deployment Order:**
+1. Network Stack (first - creates VPC)
+2. Database Stack (requires Network)
+3. Backend Stack (requires Network & Database)
+4. Frontend Stack (independent, but usually last)
 
 ## Project Structure
 
 ```
 iac-lib-test/
 ├── bin/
-│   └── test-network.ts    # CDK app entry point
+│   ├── test-network.ts    # Network Stack test
+│   ├── test-database.ts   # Database Stack test
+│   ├── test-backend.ts    # Backend Stack test
+│   └── test-frontend.ts   # Frontend Stack test
 ├── node_modules/          # Dependencies (after npm install)
 ├── cdk.out/              # Generated CloudFormation (after synth)
 ├── package.json          # Dependencies and scripts
 ├── tsconfig.json         # TypeScript configuration
-├── cdk.json             # CDK configuration
+├── cdk.json             # CDK configuration (default: test-network.ts)
 └── README.md            # This file
 ```
 

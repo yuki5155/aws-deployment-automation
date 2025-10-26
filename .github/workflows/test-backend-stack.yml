@@ -1,0 +1,139 @@
+name: Test Backend Stack (NPM Package)
+
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: 'Environment to deploy'
+        required: true
+        default: 'dev'
+        type: choice
+        options:
+          - dev
+          - stg
+          - prod
+      action:
+        description: 'Action to perform'
+        required: true
+        default: 'synth'
+        type: choice
+        options:
+          - deploy
+          - destroy
+          - synth
+
+env:
+  AWS_REGION: ${{ secrets.AWS_REGION }}
+  PROJECT_NAME: test-lib
+
+jobs:
+  test-backend-stack:
+    name: Test Backend Stack Deployment
+    runs-on: ubuntu-latest
+    
+    permissions:
+      id-token: write
+      contents: read
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+      
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '18'
+          cache: 'npm'
+          cache-dependency-path: 'iac-lib-test/package.json'
+      
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_TO_ASSUME }}
+          aws-region: ${{ secrets.AWS_REGION }}
+          role-session-name: GitHubActions-Test-BackendStack-${{ github.event.inputs.environment || 'dev' }}
+      
+      - name: Install dependencies
+        run: |
+          cd iac-lib-test
+          npm ci
+      
+      - name: Show installed package version
+        run: |
+          cd iac-lib-test
+          echo "=== Installed automation-deploy-template-iac version ==="
+          npm list automation-deploy-template-iac
+      
+      - name: CDK Bootstrap (if needed)
+        run: |
+          cd iac-lib-test
+          echo "=== Checking CDK Bootstrap ==="
+          if ! aws cloudformation describe-stacks --stack-name CDKToolkit >/dev/null 2>&1; then
+            echo "🚀 Bootstrapping CDK..."
+            npx cdk bootstrap aws://$(aws sts get-caller-identity --query Account --output text)/${{ secrets.AWS_REGION }}
+          else
+            echo "✅ CDK already bootstrapped"
+          fi
+      
+      - name: Synthesize CloudFormation template
+        if: github.event.inputs.action == 'synth'
+        run: |
+          cd iac-lib-test
+          echo "=== Synthesizing Backend Stack ==="
+          
+          ENVIRONMENT=${{ github.event.inputs.environment || 'dev' }}
+          
+          CONTEXTS="--app 'npx ts-node --prefer-ts-exts bin/test-backend.ts' --context environment=$ENVIRONMENT --context projectName=${{ env.PROJECT_NAME }}"
+          
+          echo "Context parameters: $CONTEXTS"
+          npx cdk synth $CONTEXTS
+          
+          echo "✅ CloudFormation template synthesized successfully"
+      
+      - name: Deploy Backend Stack
+        if: github.event.inputs.action == 'deploy'
+        run: |
+          cd iac-lib-test
+          echo "=== Deploying Backend Stack from NPM Package ==="
+          
+          ENVIRONMENT=${{ github.event.inputs.environment || 'dev' }}
+          
+          CONTEXTS="--app 'npx ts-node --prefer-ts-exts bin/test-backend.ts' --context environment=$ENVIRONMENT --context projectName=${{ env.PROJECT_NAME }}"
+          
+          echo "Context parameters: $CONTEXTS"
+          echo "📦 Using automation-deploy-template-iac from npm"
+          echo "⚠️ Note: Database stack must be deployed first"
+          
+          npx cdk deploy $CONTEXTS --require-approval never
+          
+          echo "✅ Backend Stack deployed successfully from NPM package"
+      
+      - name: Destroy Backend Stack
+        if: github.event.inputs.action == 'destroy'
+        run: |
+          cd iac-lib-test
+          echo "=== Destroying Backend Stack ==="
+          
+          ENVIRONMENT=${{ github.event.inputs.environment || 'dev' }}
+          
+          CONTEXTS="--app 'npx ts-node --prefer-ts-exts bin/test-backend.ts' --context environment=$ENVIRONMENT --context projectName=${{ env.PROJECT_NAME }}"
+          
+          echo "Context parameters: $CONTEXTS"
+          echo "🗑️  Destroying stack..."
+          
+          npx cdk destroy $CONTEXTS --force
+          
+          echo "✅ Backend Stack destroyed successfully"
+      
+      - name: Show Stack Outputs
+        if: github.event.inputs.action == 'deploy'
+        run: |
+          ENVIRONMENT=${{ github.event.inputs.environment || 'dev' }}
+          STACK_NAME="${{ env.PROJECT_NAME }}-$ENVIRONMENT-BackendStack"
+          
+          echo "=== Stack Outputs ==="
+          aws cloudformation describe-stacks \
+            --stack-name "$STACK_NAME" \
+            --query 'Stacks[0].Outputs' \
+            --output table || echo "No outputs available"
+
