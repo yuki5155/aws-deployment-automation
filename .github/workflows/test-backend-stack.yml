@@ -83,10 +83,8 @@ jobs:
           
           ENVIRONMENT=${{ github.event.inputs.environment || 'dev' }}
           
-          CONTEXTS="--app 'npx ts-node --prefer-ts-exts bin/test-backend.ts' --context environment=$ENVIRONMENT --context projectName=${{ env.PROJECT_NAME }}"
-          
-          echo "Context parameters: $CONTEXTS"
-          npx cdk synth $CONTEXTS
+          echo "Context parameters: --app 'npx ts-node --prefer-ts-exts bin/test-backend.ts' --context environment=$ENVIRONMENT --context projectName=${{ env.PROJECT_NAME }}"
+          npx cdk synth --app 'npx ts-node --prefer-ts-exts bin/test-backend.ts' --context environment=$ENVIRONMENT --context projectName=${{ env.PROJECT_NAME }}
           
           echo "✅ CloudFormation template synthesized successfully"
       
@@ -98,13 +96,11 @@ jobs:
           
           ENVIRONMENT=${{ github.event.inputs.environment || 'dev' }}
           
-          CONTEXTS="--app 'npx ts-node --prefer-ts-exts bin/test-backend.ts' --context environment=$ENVIRONMENT --context projectName=${{ env.PROJECT_NAME }}"
-          
-          echo "Context parameters: $CONTEXTS"
+          echo "Context parameters: --app 'npx ts-node --prefer-ts-exts bin/test-backend.ts' --context environment=$ENVIRONMENT --context projectName=${{ env.PROJECT_NAME }}"
           echo "📦 Using automation-deploy-template-iac from npm"
           echo "⚠️ Note: Database stack must be deployed first"
           
-          npx cdk deploy $CONTEXTS --require-approval never
+          npx cdk deploy --app 'npx ts-node --prefer-ts-exts bin/test-backend.ts' --context environment=$ENVIRONMENT --context projectName=${{ env.PROJECT_NAME }} --require-approval never
           
           echo "✅ Backend Stack deployed successfully from NPM package"
       
@@ -116,12 +112,10 @@ jobs:
           
           ENVIRONMENT=${{ github.event.inputs.environment || 'dev' }}
           
-          CONTEXTS="--app 'npx ts-node --prefer-ts-exts bin/test-backend.ts' --context environment=$ENVIRONMENT --context projectName=${{ env.PROJECT_NAME }}"
-          
-          echo "Context parameters: $CONTEXTS"
+          echo "Context parameters: --app 'npx ts-node --prefer-ts-exts bin/test-backend.ts' --context environment=$ENVIRONMENT --context projectName=${{ env.PROJECT_NAME }}"
           echo "🗑️  Destroying stack..."
           
-          npx cdk destroy $CONTEXTS --force
+          npx cdk destroy --app 'npx ts-node --prefer-ts-exts bin/test-backend.ts' --context environment=$ENVIRONMENT --context projectName=${{ env.PROJECT_NAME }} --force
           
           echo "✅ Backend Stack destroyed successfully"
       

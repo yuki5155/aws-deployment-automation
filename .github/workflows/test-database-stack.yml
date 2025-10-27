@@ -98,10 +98,8 @@ jobs:
           
           ENVIRONMENT=${{ github.event.inputs.environment || 'dev' }}
           
-          CONTEXTS="--app 'npx ts-node --prefer-ts-exts bin/test-database.ts' --context environment=$ENVIRONMENT --context projectName=${{ env.PROJECT_NAME }} --context minCapacity=${{ github.event.inputs.min-capacity }} --context maxCapacity=${{ github.event.inputs.max-capacity }} --context autoPauseMinutes=${{ github.event.inputs.auto-pause-minutes }}"
-          
-          echo "Context parameters: $CONTEXTS"
-          npx cdk synth $CONTEXTS
+          echo "Context parameters: --app 'npx ts-node --prefer-ts-exts bin/test-database.ts' --context environment=$ENVIRONMENT --context projectName=${{ env.PROJECT_NAME }} --context minCapacity=${{ github.event.inputs.min-capacity }} --context maxCapacity=${{ github.event.inputs.max-capacity }} --context autoPauseMinutes=${{ github.event.inputs.auto-pause-minutes }}"
+          npx cdk synth --app 'npx ts-node --prefer-ts-exts bin/test-database.ts' --context environment=$ENVIRONMENT --context projectName=${{ env.PROJECT_NAME }} --context minCapacity=${{ github.event.inputs.min-capacity }} --context maxCapacity=${{ github.event.inputs.max-capacity }} --context autoPauseMinutes=${{ github.event.inputs.auto-pause-minutes }}
           
           echo "✅ CloudFormation template synthesized successfully"
       
@@ -113,12 +111,10 @@ jobs:
           
           ENVIRONMENT=${{ github.event.inputs.environment || 'dev' }}
           
-          CONTEXTS="--app 'npx ts-node --prefer-ts-exts bin/test-database.ts' --context environment=$ENVIRONMENT --context projectName=${{ env.PROJECT_NAME }} --context minCapacity=${{ github.event.inputs.min-capacity }} --context maxCapacity=${{ github.event.inputs.max-capacity }} --context autoPauseMinutes=${{ github.event.inputs.auto-pause-minutes }}"
-          
-          echo "Context parameters: $CONTEXTS"
+          echo "Context parameters: --app 'npx ts-node --prefer-ts-exts bin/test-database.ts' --context environment=$ENVIRONMENT --context projectName=${{ env.PROJECT_NAME }} --context minCapacity=${{ github.event.inputs.min-capacity }} --context maxCapacity=${{ github.event.inputs.max-capacity }} --context autoPauseMinutes=${{ github.event.inputs.auto-pause-minutes }}"
           echo "📦 Using automation-deploy-template-iac from npm"
           
-          npx cdk deploy $CONTEXTS --require-approval never
+          npx cdk deploy --app 'npx ts-node --prefer-ts-exts bin/test-database.ts' --context environment=$ENVIRONMENT --context projectName=${{ env.PROJECT_NAME }} --context minCapacity=${{ github.event.inputs.min-capacity }} --context maxCapacity=${{ github.event.inputs.max-capacity }} --context autoPauseMinutes=${{ github.event.inputs.auto-pause-minutes }} --require-approval never
           
           echo "✅ Database Stack deployed successfully from NPM package"
       
@@ -130,12 +126,10 @@ jobs:
           
           ENVIRONMENT=${{ github.event.inputs.environment || 'dev' }}
           
-          CONTEXTS="--app 'npx ts-node --prefer-ts-exts bin/test-database.ts' --context environment=$ENVIRONMENT --context projectName=${{ env.PROJECT_NAME }} --context minCapacity=${{ github.event.inputs.min-capacity }} --context maxCapacity=${{ github.event.inputs.max-capacity }} --context autoPauseMinutes=${{ github.event.inputs.auto-pause-minutes }}"
-          
-          echo "Context parameters: $CONTEXTS"
+          echo "Context parameters: --app 'npx ts-node --prefer-ts-exts bin/test-database.ts' --context environment=$ENVIRONMENT --context projectName=${{ env.PROJECT_NAME }} --context minCapacity=${{ github.event.inputs.min-capacity }} --context maxCapacity=${{ github.event.inputs.max-capacity }} --context autoPauseMinutes=${{ github.event.inputs.auto-pause-minutes }}"
           echo "🗑️  Destroying stack..."
           
-          npx cdk destroy $CONTEXTS --force
+          npx cdk destroy --app 'npx ts-node --prefer-ts-exts bin/test-database.ts' --context environment=$ENVIRONMENT --context projectName=${{ env.PROJECT_NAME }} --context minCapacity=${{ github.event.inputs.min-capacity }} --context maxCapacity=${{ github.event.inputs.max-capacity }} --context autoPauseMinutes=${{ github.event.inputs.auto-pause-minutes }} --force
           
           echo "✅ Database Stack destroyed successfully"
       
