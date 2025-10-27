@@ -85,7 +85,7 @@ jobs:
           ENVIRONMENT=${{ github.event.inputs.environment || 'dev' }}
           
           # Build context parameters
-          CONTEXTS="--context environment=$ENVIRONMENT --context projectName=${{ env.PROJECT_NAME }}"
+          CONTEXTS="--context environment=$ENVIRONMENT --context projectName=${{ env.PROJECT_NAME }} --context hasImages=true"
           if [ -n "${{ secrets.ROOT_DOMAIN }}" ]; then
             CONTEXTS="$CONTEXTS --context rootDomain=${{ secrets.ROOT_DOMAIN }}"
             echo "🌐 Domain: api-$ENVIRONMENT.${{ secrets.ROOT_DOMAIN }}"
@@ -107,7 +107,7 @@ jobs:
           ENVIRONMENT=${{ github.event.inputs.environment || 'dev' }}
           
           # Build context parameters
-          CONTEXTS="--context environment=$ENVIRONMENT --context projectName=${{ env.PROJECT_NAME }}"
+          CONTEXTS="--context environment=$ENVIRONMENT --context projectName=${{ env.PROJECT_NAME }} --context hasImages=true"
           if [ -n "${{ secrets.ROOT_DOMAIN }}" ]; then
             CONTEXTS="$CONTEXTS --context rootDomain=${{ secrets.ROOT_DOMAIN }}"
             echo "🌐 Domain: api-$ENVIRONMENT.${{ secrets.ROOT_DOMAIN }}"
@@ -132,7 +132,7 @@ jobs:
           ENVIRONMENT=${{ github.event.inputs.environment || 'dev' }}
           
           # Build context parameters
-          CONTEXTS="--context environment=$ENVIRONMENT --context projectName=${{ env.PROJECT_NAME }}"
+          CONTEXTS="--context environment=$ENVIRONMENT --context projectName=${{ env.PROJECT_NAME }} --context hasImages=true"
           if [ -n "${{ secrets.ROOT_DOMAIN }}" ]; then
             CONTEXTS="$CONTEXTS --context rootDomain=${{ secrets.ROOT_DOMAIN }}"
           fi
