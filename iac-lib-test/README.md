@@ -110,6 +110,13 @@ npx cdk deploy --app 'npx ts-node --prefer-ts-exts bin/test-backend.ts' \
   --context environment=dev \
   --context projectName=test-lib \
   --require-approval never
+
+# Deploy with custom domain (optional)
+npx cdk deploy --app 'npx ts-node --prefer-ts-exts bin/test-backend.ts' \
+  --context environment=dev \
+  --context projectName=test-lib \
+  --context rootDomain=example.com \
+  --require-approval never
 ```
 
 ### 4. Frontend Stack
@@ -127,12 +134,21 @@ npx cdk deploy --app 'npx ts-node --prefer-ts-exts bin/test-frontend.ts' \
   --context projectName=test-lib \
   --context costLevel=minimal \
   --require-approval never
+
+# Deploy with custom domain (optional)
+npx cdk deploy --app 'npx ts-node --prefer-ts-exts bin/test-frontend.ts' \
+  --context environment=dev \
+  --context projectName=test-lib \
+  --context costLevel=minimal \
+  --context rootDomain=example.com \
+  --require-approval never
 ```
 
 **Common Context Parameters:**
 - `environment`: dev, stg, or prod
 - `projectName`: Name prefix for resources
 - `costLevel`: minimal, standard, or high-availability (Network & Frontend only)
+- `rootDomain`: (Optional) Root domain for custom domain/SSL configuration (Backend & Frontend)
 
 ## Cleanup
 
@@ -161,6 +177,7 @@ The test deployments are automated via GitHub Actions workflows:
    - Environment: dev/stg/prod
    - Cost level: minimal/standard/high-availability (Network & Frontend)
    - Action: deploy/destroy/synth
+5. Domain configuration is automatically used from GitHub Secrets (`ROOT_DOMAIN`)
 
 **Deployment Order:**
 1. Network Stack (first - creates VPC)

@@ -33,6 +33,7 @@ on:
 
 env:
   AWS_REGION: ${{ secrets.AWS_REGION }}
+  ROOT_DOMAIN: ${{ secrets.ROOT_DOMAIN }}
   PROJECT_NAME: test-lib
 
 jobs:
@@ -93,8 +94,17 @@ jobs:
           ENVIRONMENT=${{ github.event.inputs.environment || 'dev' }}
           COST_LEVEL=${{ github.event.inputs.cost-level || 'minimal' }}
           
-          echo "Context parameters: --app 'npx ts-node --prefer-ts-exts bin/test-frontend.ts' --context environment=$ENVIRONMENT --context costLevel=$COST_LEVEL --context projectName=${{ env.PROJECT_NAME }}"
-          npx cdk synth --app 'npx ts-node --prefer-ts-exts bin/test-frontend.ts' --context environment=$ENVIRONMENT --context costLevel=$COST_LEVEL --context projectName=${{ env.PROJECT_NAME }}
+          # Build context parameters
+          CONTEXTS="--context environment=$ENVIRONMENT --context costLevel=$COST_LEVEL --context projectName=${{ env.PROJECT_NAME }}"
+          if [ -n "${{ secrets.ROOT_DOMAIN }}" ]; then
+            CONTEXTS="$CONTEXTS --context rootDomain=${{ secrets.ROOT_DOMAIN }}"
+            echo "🌐 Domain: $ENVIRONMENT.${{ secrets.ROOT_DOMAIN }}"
+          else
+            echo "ℹ️ No domain specified - deploying without custom domain"
+          fi
+          
+          echo "Context parameters: --app 'npx ts-node --prefer-ts-exts bin/test-frontend.ts' $CONTEXTS"
+          npx cdk synth --app 'npx ts-node --prefer-ts-exts bin/test-frontend.ts' $CONTEXTS
           
           echo "✅ CloudFormation template synthesized successfully"
       
@@ -107,10 +117,19 @@ jobs:
           ENVIRONMENT=${{ github.event.inputs.environment || 'dev' }}
           COST_LEVEL=${{ github.event.inputs.cost-level || 'minimal' }}
           
-          echo "Context parameters: --app 'npx ts-node --prefer-ts-exts bin/test-frontend.ts' --context environment=$ENVIRONMENT --context costLevel=$COST_LEVEL --context projectName=${{ env.PROJECT_NAME }}"
+          # Build context parameters
+          CONTEXTS="--context environment=$ENVIRONMENT --context costLevel=$COST_LEVEL --context projectName=${{ env.PROJECT_NAME }}"
+          if [ -n "${{ secrets.ROOT_DOMAIN }}" ]; then
+            CONTEXTS="$CONTEXTS --context rootDomain=${{ secrets.ROOT_DOMAIN }}"
+            echo "🌐 Domain: $ENVIRONMENT.${{ secrets.ROOT_DOMAIN }}"
+          else
+            echo "ℹ️ No domain specified - deploying without custom domain"
+          fi
+          
+          echo "Context parameters: --app 'npx ts-node --prefer-ts-exts bin/test-frontend.ts' $CONTEXTS"
           echo "📦 Using automation-deploy-template-iac from npm"
           
-          npx cdk deploy --app 'npx ts-node --prefer-ts-exts bin/test-frontend.ts' --context environment=$ENVIRONMENT --context costLevel=$COST_LEVEL --context projectName=${{ env.PROJECT_NAME }} --require-approval never
+          npx cdk deploy --app 'npx ts-node --prefer-ts-exts bin/test-frontend.ts' $CONTEXTS --require-approval never
           
           echo "✅ Frontend Stack deployed successfully from NPM package"
       
@@ -123,10 +142,16 @@ jobs:
           ENVIRONMENT=${{ github.event.inputs.environment || 'dev' }}
           COST_LEVEL=${{ github.event.inputs.cost-level || 'minimal' }}
           
-          echo "Context parameters: --app 'npx ts-node --prefer-ts-exts bin/test-frontend.ts' --context environment=$ENVIRONMENT --context costLevel=$COST_LEVEL --context projectName=${{ env.PROJECT_NAME }}"
+          # Build context parameters
+          CONTEXTS="--context environment=$ENVIRONMENT --context costLevel=$COST_LEVEL --context projectName=${{ env.PROJECT_NAME }}"
+          if [ -n "${{ secrets.ROOT_DOMAIN }}" ]; then
+            CONTEXTS="$CONTEXTS --context rootDomain=${{ secrets.ROOT_DOMAIN }}"
+          fi
+          
+          echo "Context parameters: --app 'npx ts-node --prefer-ts-exts bin/test-frontend.ts' $CONTEXTS"
           echo "🗑️  Destroying stack..."
           
-          npx cdk destroy --app 'npx ts-node --prefer-ts-exts bin/test-frontend.ts' --context environment=$ENVIRONMENT --context costLevel=$COST_LEVEL --context projectName=${{ env.PROJECT_NAME }} --force
+          npx cdk destroy --app 'npx ts-node --prefer-ts-exts bin/test-frontend.ts' $CONTEXTS --force
           
           echo "✅ Frontend Stack destroyed successfully"
       
