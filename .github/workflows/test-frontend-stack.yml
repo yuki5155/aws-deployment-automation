@@ -129,9 +129,114 @@ jobs:
           echo "Context parameters: --app 'npx ts-node --prefer-ts-exts bin/test-frontend.ts' $CONTEXTS"
           echo "📦 Using automation-deploy-template-iac from npm"
           
-          npx cdk deploy --app 'npx ts-node --prefer-ts-exts bin/test-frontend.ts' $CONTEXTS --all --require-approval never
+          OUTPUTS_FILE="frontend-outputs-${ENVIRONMENT}.json"
+          npx cdk deploy --app 'npx ts-node --prefer-ts-exts bin/test-frontend.ts' $CONTEXTS --all --require-approval never --outputs-file "${OUTPUTS_FILE}"
+          
+          # Export outputs for subsequent steps
+          if [ -f "${OUTPUTS_FILE}" ]; then
+            echo "BUCKET_NAME=$(jq -r '.[] | .BucketName // empty' "${OUTPUTS_FILE}" | head -1)" >> $GITHUB_ENV
+            echo "DISTRIBUTION_ID=$(jq -r '.[] | .DistributionId // empty' "${OUTPUTS_FILE}" | head -1)" >> $GITHUB_ENV
+            echo "FRONTEND_URL=$(jq -r '.[] | .FrontendUrl // empty' "${OUTPUTS_FILE}" | head -1)" >> $GITHUB_ENV
+            echo "VITE_BACKEND_DOMAIN=$(jq -r '.[] | .ViteBackendDomain // empty' "${OUTPUTS_FILE}" | head -1)" >> $GITHUB_ENV
+            echo "VITE_IS_LOCAL=$(jq -r '.[] | .ViteIsLocal // empty' "${OUTPUTS_FILE}" | head -1)" >> $GITHUB_ENV
+            echo "VITE_BACKEND_PORT=$(jq -r '.[] | .ViteBackendPort // empty' "${OUTPUTS_FILE}" | head -1)" >> $GITHUB_ENV
+          fi
           
           echo "✅ Frontend Stack deployed successfully from NPM package"
+      
+      - name: Check frontend directory structure
+        if: github.event.inputs.action == 'deploy'
+        id: frontend_check
+        run: |
+          if [ -d "frontend/vue-app" ]; then
+            echo "frontend_dir=frontend/vue-app" >> $GITHUB_OUTPUT
+            echo "build_dir=dist" >> $GITHUB_OUTPUT
+            echo "has_frontend=true" >> $GITHUB_OUTPUT
+          elif [ -d "frontend" ] && [ -f "frontend/package.json" ]; then
+            echo "frontend_dir=frontend" >> $GITHUB_OUTPUT
+            echo "build_dir=dist" >> $GITHUB_OUTPUT
+            echo "has_frontend=true" >> $GITHUB_OUTPUT
+          else
+            echo "No frontend application found"
+            echo "frontend_dir=" >> $GITHUB_OUTPUT
+            echo "has_frontend=false" >> $GITHUB_OUTPUT
+          fi
+      
+      - name: Install frontend dependencies
+        if: github.event.inputs.action == 'deploy' && steps.frontend_check.outputs.has_frontend == 'true'
+        working-directory: ${{ steps.frontend_check.outputs.frontend_dir }}
+        run: |
+          echo "🧹 Cleaning existing dependencies..."
+          if [ -f "package-lock.json" ]; then
+            echo "Removing existing package-lock.json"
+            rm -f package-lock.json
+          fi
+          if [ -d "node_modules" ]; then
+            echo "Removing existing node_modules"
+            rm -rf node_modules
+          fi
+          echo "📦 Installing fresh dependencies..."
+          npm install
+          echo "✅ Dependencies installed successfully"
+      
+      - name: Build frontend application
+        if: github.event.inputs.action == 'deploy' && steps.frontend_check.outputs.has_frontend == 'true'
+        working-directory: ${{ steps.frontend_check.outputs.frontend_dir }}
+        env:
+          VITE_BACKEND_DOMAIN: ${{ env.VITE_BACKEND_DOMAIN }}
+          VITE_IS_LOCAL: ${{ env.VITE_IS_LOCAL }}
+          VITE_BACKEND_PORT: ${{ env.VITE_BACKEND_PORT }}
+        run: |
+          echo "🔍 Frontend environment variables:"
+          echo "VITE_BACKEND_DOMAIN: ${VITE_BACKEND_DOMAIN}"
+          echo "VITE_IS_LOCAL: ${VITE_IS_LOCAL}"
+          echo "VITE_BACKEND_PORT: ${VITE_BACKEND_PORT}"
+          
+          if [ -z "${VITE_BACKEND_DOMAIN}" ] || [ "${VITE_BACKEND_DOMAIN}" = "empty" ]; then
+            echo "⚠️ VITE_BACKEND_DOMAIN is empty - frontend will use localhost"
+          fi
+          
+          echo "🏗️ Building frontend application..."
+          if ! npm run build; then
+            echo "❌ Main build failed, trying build-only..."
+            if ! npm run build-only; then
+              echo "❌ All build attempts failed"
+              exit 1
+            fi
+          fi
+          echo "✅ Frontend build completed successfully"
+      
+      - name: Deploy to S3 and invalidate CloudFront
+        if: github.event.inputs.action == 'deploy' && steps.frontend_check.outputs.has_frontend == 'true' && env.BUCKET_NAME != ''
+        run: |
+          echo "📤 Uploading files to S3..."
+          
+          # Sync static assets with long cache
+          aws s3 sync ${{ steps.frontend_check.outputs.frontend_dir }}/${{ steps.frontend_check.outputs.build_dir }}/ s3://${BUCKET_NAME}/ \
+            --delete \
+            --cache-control "public, max-age=31536000" \
+            --exclude "*.html" \
+            --exclude "*.json"
+          
+          # Sync HTML files with short cache
+          aws s3 sync ${{ steps.frontend_check.outputs.frontend_dir }}/${{ steps.frontend_check.outputs.build_dir }}/ s3://${BUCKET_NAME}/ \
+            --cache-control "public, max-age=300" \
+            --exclude "*" \
+            --include "*.html" \
+            --include "*.json"
+          
+          echo "✅ Files uploaded to S3 successfully"
+          
+          # Invalidate CloudFront cache
+          if [ -n "${DISTRIBUTION_ID}" ]; then
+            echo "🔄 Invalidating CloudFront cache..."
+            aws cloudfront create-invalidation \
+              --distribution-id "${DISTRIBUTION_ID}" \
+              --paths "/*" \
+              --query 'Invalidation.Id' \
+              --output text
+            echo "✅ CloudFront cache invalidated"
+          fi
       
       - name: Destroy Frontend Stack
         if: github.event.inputs.action == 'destroy'
@@ -155,11 +260,23 @@ jobs:
           
           echo "✅ Frontend Stack destroyed successfully"
       
-      - name: Show Stack Outputs
+      - name: Show Deployment Results
         if: github.event.inputs.action == 'deploy'
         run: |
           ENVIRONMENT=${{ github.event.inputs.environment || 'dev' }}
           STACK_NAME="${{ env.PROJECT_NAME }}-$ENVIRONMENT-FrontendStack"
+          
+          echo "## 🚀 Frontend Deployment Results" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "| Item | Value |" >> $GITHUB_STEP_SUMMARY
+          echo "|------|-------|" >> $GITHUB_STEP_SUMMARY
+          echo "| Environment | ${{ github.event.inputs.environment }} |" >> $GITHUB_STEP_SUMMARY
+          echo "| Cost Level | ${{ github.event.inputs.cost-level }} |" >> $GITHUB_STEP_SUMMARY
+          echo "| S3 Bucket | ${BUCKET_NAME:-N/A} |" >> $GITHUB_STEP_SUMMARY
+          echo "| CloudFront Distribution | ${DISTRIBUTION_ID:-N/A} |" >> $GITHUB_STEP_SUMMARY
+          echo "| Frontend URL | ${FRONTEND_URL:-N/A} |" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "✅ **Frontend deployment completed successfully!**" >> $GITHUB_STEP_SUMMARY
           
           echo "=== Stack Outputs ==="
           aws cloudformation describe-stacks \
