@@ -25,7 +25,12 @@ export {
 } from './lib/utils/cors-utils';
 
 // Domain utilities
-export { extractRootDomain } from './lib/utils/domain-utils';
+export { 
+  extractRootDomain,
+  getBackendDomain,
+  getFrontendDomain,
+  extractBackendDomainFromFrontend
+} from './lib/utils/domain-utils';
 
 // Frontend environment utilities
 export {
