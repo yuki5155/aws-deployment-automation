@@ -144,28 +144,80 @@ jobs:
           
           echo "✅ Frontend Stack deployed successfully from NPM package"
       
+      - name: Debug - Check outputs and environment
+        if: github.event.inputs.action == 'deploy'
+        run: |
+          echo "=== Checking CDK Outputs File ==="
+          cd iac-lib-test
+          ENVIRONMENT=${{ github.event.inputs.environment || 'dev' }}
+          OUTPUTS_FILE="frontend-outputs-${ENVIRONMENT}.json"
+          
+          if [ -f "${OUTPUTS_FILE}" ]; then
+            echo "✅ Outputs file found: ${OUTPUTS_FILE}"
+            echo "📄 Contents:"
+            cat "${OUTPUTS_FILE}"
+          else
+            echo "❌ Outputs file not found: ${OUTPUTS_FILE}"
+            ls -la
+          fi
+          
+          cd ..
+          echo ""
+          echo "=== Environment Variables ==="
+          echo "BUCKET_NAME: ${BUCKET_NAME:-NOT SET}"
+          echo "DISTRIBUTION_ID: ${DISTRIBUTION_ID:-NOT SET}"
+          echo "FRONTEND_URL: ${FRONTEND_URL:-NOT SET}"
+          echo "VITE_BACKEND_DOMAIN: ${VITE_BACKEND_DOMAIN:-NOT SET}"
+          echo "VITE_IS_LOCAL: ${VITE_IS_LOCAL:-NOT SET}"
+          echo "VITE_BACKEND_PORT: ${VITE_BACKEND_PORT:-NOT SET}"
+          
+          echo ""
+          echo "=== Frontend Directory Check ==="
+          if [ -d "frontend/vue-app" ]; then
+            echo "✅ Found: frontend/vue-app"
+            ls -la frontend/vue-app/ | head -20
+          elif [ -d "frontend" ]; then
+            echo "✅ Found: frontend"
+            ls -la frontend/ | head -20
+          else
+            echo "❌ No frontend directory found"
+          fi
+      
       - name: Check frontend directory structure
         if: github.event.inputs.action == 'deploy'
         id: frontend_check
         run: |
+          echo "=== Checking for frontend directory ==="
           if [ -d "frontend/vue-app" ]; then
+            echo "✅ Found Vue app at: frontend/vue-app"
             echo "frontend_dir=frontend/vue-app" >> $GITHUB_OUTPUT
             echo "build_dir=dist" >> $GITHUB_OUTPUT
             echo "has_frontend=true" >> $GITHUB_OUTPUT
           elif [ -d "frontend" ] && [ -f "frontend/package.json" ]; then
+            echo "✅ Found frontend at: frontend"
             echo "frontend_dir=frontend" >> $GITHUB_OUTPUT
             echo "build_dir=dist" >> $GITHUB_OUTPUT
             echo "has_frontend=true" >> $GITHUB_OUTPUT
           else
-            echo "No frontend application found"
+            echo "❌ No frontend application found"
             echo "frontend_dir=" >> $GITHUB_OUTPUT
             echo "has_frontend=false" >> $GITHUB_OUTPUT
           fi
+          
+          echo ""
+          echo "Output values:"
+          echo "  frontend_dir: $([ -d 'frontend/vue-app' ] && echo 'frontend/vue-app' || ([ -d 'frontend' ] && echo 'frontend' || echo 'NOT FOUND'))"
+          echo "  has_frontend: $([ -d 'frontend/vue-app' ] || [ -d 'frontend' ] && echo 'true' || echo 'false')"
       
       - name: Install frontend dependencies
         if: github.event.inputs.action == 'deploy' && steps.frontend_check.outputs.has_frontend == 'true'
         working-directory: ${{ steps.frontend_check.outputs.frontend_dir }}
         run: |
+          echo "=== Installing Frontend Dependencies ==="
+          echo "Working directory: $(pwd)"
+          echo "has_frontend: ${{ steps.frontend_check.outputs.has_frontend }}"
+          echo "frontend_dir: ${{ steps.frontend_check.outputs.frontend_dir }}"
+          echo ""
           echo "🧹 Cleaning existing dependencies..."
           if [ -f "package-lock.json" ]; then
             echo "Removing existing package-lock.json"
@@ -209,6 +261,28 @@ jobs:
       - name: Deploy to S3 and invalidate CloudFront
         if: github.event.inputs.action == 'deploy' && steps.frontend_check.outputs.has_frontend == 'true' && env.BUCKET_NAME != ''
         run: |
+          echo "=== Deploying to S3 and CloudFront ==="
+          echo "Condition checks:"
+          echo "  action: ${{ github.event.inputs.action }}"
+          echo "  has_frontend: ${{ steps.frontend_check.outputs.has_frontend }}"
+          echo "  BUCKET_NAME: ${BUCKET_NAME}"
+          echo "  DISTRIBUTION_ID: ${DISTRIBUTION_ID}"
+          echo "  frontend_dir: ${{ steps.frontend_check.outputs.frontend_dir }}"
+          echo "  build_dir: ${{ steps.frontend_check.outputs.build_dir }}"
+          echo ""
+          
+          # Check if dist directory exists
+          DIST_PATH="${{ steps.frontend_check.outputs.frontend_dir }}/${{ steps.frontend_check.outputs.build_dir }}"
+          if [ ! -d "${DIST_PATH}" ]; then
+            echo "❌ Build directory not found: ${DIST_PATH}"
+            exit 1
+          fi
+          
+          echo "✅ Build directory found: ${DIST_PATH}"
+          echo "📂 Contents:"
+          ls -lah "${DIST_PATH}" | head -20
+          echo ""
+          
           echo "📤 Uploading files to S3..."
           
           # Sync static assets with long cache
