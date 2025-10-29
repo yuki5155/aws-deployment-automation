@@ -104,7 +104,7 @@ jobs:
           fi
           
           echo "Context parameters: --app 'npx ts-node --prefer-ts-exts bin/test-frontend.ts' $CONTEXTS"
-          npx cdk synth --app 'npx ts-node --prefer-ts-exts bin/test-frontend.ts' $CONTEXTS
+          npx cdk synth --app 'npx ts-node --prefer-ts-exts bin/test-frontend.ts' $CONTEXTS --all
           
           echo "✅ CloudFormation template synthesized successfully"
       
@@ -129,7 +129,7 @@ jobs:
           echo "Context parameters: --app 'npx ts-node --prefer-ts-exts bin/test-frontend.ts' $CONTEXTS"
           echo "📦 Using automation-deploy-template-iac from npm"
           
-          npx cdk deploy --app 'npx ts-node --prefer-ts-exts bin/test-frontend.ts' $CONTEXTS --require-approval never
+          npx cdk deploy --app 'npx ts-node --prefer-ts-exts bin/test-frontend.ts' $CONTEXTS --all --require-approval never
           
           echo "✅ Frontend Stack deployed successfully from NPM package"
       
@@ -151,7 +151,7 @@ jobs:
           echo "Context parameters: --app 'npx ts-node --prefer-ts-exts bin/test-frontend.ts' $CONTEXTS"
           echo "🗑️  Destroying stack..."
           
-          npx cdk destroy --app 'npx ts-node --prefer-ts-exts bin/test-frontend.ts' $CONTEXTS --force
+          npx cdk destroy --app 'npx ts-node --prefer-ts-exts bin/test-frontend.ts' $CONTEXTS --all --force
           
           echo "✅ Frontend Stack destroyed successfully"
       
