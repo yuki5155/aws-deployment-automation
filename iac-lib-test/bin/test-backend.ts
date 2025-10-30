@@ -17,7 +17,8 @@ import {
   createDefaultTags,
   CloudformationSdkUtils,
   RdsRequests,
-  extractRootDomain
+  extractRootDomain,
+  getBackendDomain
 } from 'automation-deploy-template-iac';
 
 (async () => {
@@ -27,7 +28,7 @@ import {
   const projectName = app.node.tryGetContext('projectName') || 'test-lib';
   const environment = getEnvironment(app);
   const rootDomain = app.node.tryGetContext('rootDomain') || process.env.ROOT_DOMAIN;
-  const domainName = rootDomain ? `api-${environment}.${extractRootDomain(rootDomain)}` : undefined;
+  const domainName = rootDomain ? getBackendDomain(extractRootDomain(rootDomain), environment) : undefined;
   const containerPort = getContainerPort(app);
   const imageTag = getImageTag();
   const cpu = getCpu();

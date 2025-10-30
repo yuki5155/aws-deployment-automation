@@ -193,8 +193,8 @@ jobs:
           
           ENVIRONMENT=${{ github.event.inputs.environment || 'dev' }}
           
-          # Build context parameters
-          CONTEXTS="--context environment=$ENVIRONMENT --context projectName=${{ env.PROJECT_NAME }} --context hasImages=true"
+          # Build context parameters (matching original deploy-backend.yml)
+          CONTEXTS="--context environment=$ENVIRONMENT --context projectName=${{ env.PROJECT_NAME }} --context hasImages=true --context containerPort=8000 --context cpu=256 --context memory=512 --context desiredCount=1 --context imageTag=latest"
           if [ -n "${{ secrets.ROOT_DOMAIN }}" ]; then
             CONTEXTS="$CONTEXTS --context rootDomain=${{ secrets.ROOT_DOMAIN }}"
             echo "🌐 Domain: api-$ENVIRONMENT.${{ secrets.ROOT_DOMAIN }}"
