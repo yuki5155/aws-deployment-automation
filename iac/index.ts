@@ -54,7 +54,15 @@ export * from './lib/config/env';
 export * from './lib/config/iam/iam-default-list';
 
 // ============================================================================
-// Requests (for RDS operations)
+// Requests
 // ============================================================================
 
 export { RdsRequests } from './lib/requests/rds-requests';
+
+// Container configuration requests
+export { ContainerConfigRequests } from './lib/requests/container-config-requests';
+export type {
+  IContainerConfigRequests,
+  ICustomEnvironmentVariables,
+  ICustomSecrets
+} from './lib/requests/container-config-requests';
