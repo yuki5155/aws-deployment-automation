@@ -1,0 +1,190 @@
+name: Test Network Stack (NPM Package)
+
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: 'Environment to deploy'
+        required: true
+        default: 'dev'
+        type: choice
+        options:
+          - dev
+          - stg
+          - prod
+      cost-level:
+        description: 'Cost level for VPC'
+        required: true
+        default: 'minimal'
+        type: choice
+        options:
+          - minimal
+          - standard
+          - high-availability
+      action:
+        description: 'Action to perform'
+        required: true
+        default: 'deploy'
+        type: choice
+        options:
+          - deploy
+          - destroy
+          - synth
+  push:
+    branches:
+      - feature/publish-npm-lib-46
+    paths:
+      - 'iac-lib-test/**'
+      - '.github/workflows/test-network-stack.yml'
+
+env:
+  AWS_REGION: ${{ secrets.AWS_REGION }}
+  PROJECT_NAME: test-lib
+
+jobs:
+  test-network-stack:
+    name: Test Network Stack Deployment
+    runs-on: ubuntu-latest
+    
+    permissions:
+      id-token: write
+      contents: read
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+      
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '18'
+          cache: 'npm'
+          cache-dependency-path: 'iac-lib-test/package.json'
+      
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_TO_ASSUME }}
+          aws-region: ${{ secrets.AWS_REGION }}
+          role-session-name: GitHubActions-Test-NetworkStack-${{ github.event.inputs.environment || 'dev' }}
+      
+      - name: Install dependencies
+        run: |
+          cd iac-lib-test
+          npm ci
+      
+      - name: Show installed package version
+        run: |
+          cd iac-lib-test
+          echo "=== Installed automation-deploy-template-iac version ==="
+          npm list automation-deploy-template-iac
+      
+      - name: CDK Bootstrap (if needed)
+        run: |
+          cd iac-lib-test
+          echo "=== Checking CDK Bootstrap ==="
+          if ! aws cloudformation describe-stacks --stack-name CDKToolkit >/dev/null 2>&1; then
+            echo "🚀 Bootstrapping CDK..."
+            npx cdk bootstrap aws://$(aws sts get-caller-identity --query Account --output text)/${{ secrets.AWS_REGION }}
+          else
+            echo "✅ CDK already bootstrapped"
+          fi
+      
+      - name: Synthesize CloudFormation template
+        if: github.event.inputs.action == 'synth' || github.event.inputs.action == '' || github.event_name == 'push'
+        run: |
+          cd iac-lib-test
+          echo "=== Synthesizing Network Stack ==="
+          
+          ENVIRONMENT=${{ github.event.inputs.environment || 'dev' }}
+          COST_LEVEL=${{ github.event.inputs.cost-level || 'minimal' }}
+          
+          CONTEXTS="--context environment=$ENVIRONMENT --context costLevel=$COST_LEVEL --context projectName=${{ env.PROJECT_NAME }}"
+          
+          echo "Context parameters: $CONTEXTS"
+          npx cdk synth $CONTEXTS
+          
+          echo "✅ CloudFormation template synthesized successfully"
+      
+      - name: Deploy Network Stack
+        if: github.event.inputs.action == 'deploy' || (github.event.inputs.action == '' && github.event_name == 'push')
+        run: |
+          cd iac-lib-test
+          echo "=== Deploying Network Stack from NPM Package ==="
+          
+          ENVIRONMENT=${{ github.event.inputs.environment || 'dev' }}
+          COST_LEVEL=${{ github.event.inputs.cost-level || 'minimal' }}
+          
+          CONTEXTS="--context environment=$ENVIRONMENT --context costLevel=$COST_LEVEL --context projectName=${{ env.PROJECT_NAME }}"
+          
+          echo "Context parameters: $CONTEXTS"
+          echo "📦 Using automation-deploy-template-iac from npm"
+          
+          npx cdk deploy $CONTEXTS --require-approval never
+          
+          echo "✅ Network Stack deployed successfully from NPM package"
+      
+      - name: Destroy Network Stack
+        if: github.event.inputs.action == 'destroy'
+        run: |
+          cd iac-lib-test
+          echo "=== Destroying Network Stack ==="
+          
+          ENVIRONMENT=${{ github.event.inputs.environment || 'dev' }}
+          COST_LEVEL=${{ github.event.inputs.cost-level || 'minimal' }}
+          
+          CONTEXTS="--context environment=$ENVIRONMENT --context costLevel=$COST_LEVEL --context projectName=${{ env.PROJECT_NAME }}"
+          
+          echo "Context parameters: $CONTEXTS"
+          echo "🗑️  Destroying stack..."
+          
+          npx cdk destroy $CONTEXTS --force
+          
+          echo "✅ Network Stack destroyed successfully"
+      
+      - name: Show Stack Outputs
+        if: github.event.inputs.action == 'deploy' || (github.event.inputs.action == '' && github.event_name == 'push')
+        run: |
+          ENVIRONMENT=${{ github.event.inputs.environment || 'dev' }}
+          STACK_NAME="${{ env.PROJECT_NAME }}-$ENVIRONMENT-NetworkStack-Test"
+          
+          echo "=== Stack Outputs ==="
+          aws cloudformation describe-stacks \
+            --stack-name "$STACK_NAME" \
+            --query 'Stacks[0].Outputs' \
+            --output table || echo "No outputs available"
+  
+  test-complete:
+    name: Test Complete Notification
+    runs-on: ubuntu-latest
+    needs: [test-network-stack]
+    if: success()
+    
+    steps:
+      - name: Show completion message
+        run: |
+          echo "## 🎉 Network Stack Test Completed Successfully!"
+          echo ""
+          echo "### 📦 Test Results:"
+          echo "- Package: automation-deploy-template-iac (from npm)"
+          echo "- Stack: NetworkStack"
+          echo "- Environment: ${{ github.event.inputs.environment || 'dev' }}"
+          echo "- Cost Level: ${{ github.event.inputs.cost-level || 'minimal' }}"
+          echo "- Action: ${{ github.event.inputs.action || 'synth' }}"
+          echo ""
+          echo "### ✅ What was tested:"
+          echo "- ✅ NPM package installation"
+          echo "- ✅ NetworkStack import from published package"
+          echo "- ✅ CDK synthesis"
+          if [ "${{ github.event.inputs.action }}" = "deploy" ]; then
+            echo "- ✅ CloudFormation stack deployment"
+          fi
+          if [ "${{ github.event.inputs.action }}" = "destroy" ]; then
+            echo "- ✅ CloudFormation stack destruction"
+          fi
+          echo ""
+          echo "### 🚀 Next Steps:"
+          echo "- Test other stacks (Database, Backend, Frontend)"
+          echo "- Publish new version if changes are needed"
+          echo "- Use the package in production projects"
+

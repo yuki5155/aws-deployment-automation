@@ -1,0 +1,122 @@
+name: Test Backend ECR Setup (NPM Package)
+
+# 初回セットアップ専用ワークフロー
+# BackendStackをECRリポジトリのみ作成モードでテストします
+# 通常は「Test Backend Stack」ワークフローを使用してください
+
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: 'Environment to setup ECR for'
+        required: true
+        default: 'dev'
+        type: choice
+        options:
+          - dev
+          - stg
+          - prod
+
+env:
+  AWS_REGION: ${{ secrets.AWS_REGION }}
+  PROJECT_NAME: test-lib
+
+jobs:
+  deploy-ecr-only:
+    name: Deploy Backend Stack (ECR Only)
+    runs-on: ubuntu-latest
+    
+    permissions:
+      id-token: write
+      contents: read
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+      
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '18'
+          cache: 'npm'
+          cache-dependency-path: 'iac-lib-test/package.json'
+      
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_TO_ASSUME }}
+          aws-region: ${{ secrets.AWS_REGION }}
+          role-session-name: GitHubActions-Test-Backend-ECR-Setup-${{ github.event.inputs.environment }}
+      
+      - name: Install dependencies
+        run: |
+          cd iac-lib-test
+          npm ci
+      
+      - name: Show installed package version
+        run: |
+          cd iac-lib-test
+          echo "=== Installed automation-deploy-template-iac version ==="
+          npm list automation-deploy-template-iac
+      
+      - name: CDK Bootstrap (if needed)
+        run: |
+          cd iac-lib-test
+          echo "=== Checking CDK Bootstrap ==="
+          if ! aws cloudformation describe-stacks --stack-name CDKToolkit >/dev/null 2>&1; then
+            echo "🚀 Bootstrapping CDK..."
+            npx cdk bootstrap aws://$(aws sts get-caller-identity --query Account --output text)/${{ secrets.AWS_REGION }}
+          else
+            echo "✅ CDK already bootstrapped"
+          fi
+      
+      - name: Deploy Backend Stack (ECR Only)
+        run: |
+          cd iac-lib-test
+          echo "=== Deploying Backend Stack (ECR Repository Only) ==="
+          
+          ENVIRONMENT=${{ github.event.inputs.environment || 'dev' }}
+          
+          echo "📦 Using automation-deploy-template-iac from npm"
+          echo "🏗️ ECR-only mode: Will create ECR repository but skip ECS services"
+          
+          npx cdk deploy \
+            --app "npx ts-node --prefer-ts-exts bin/test-backend-ecr-only.ts" \
+            --context environment=$ENVIRONMENT \
+            --context projectName=${{ env.PROJECT_NAME }} \
+            --require-approval never
+          
+          echo "✅ Backend Stack (ECR Only) deployed successfully"
+  
+  setup-complete:
+    name: Setup Complete
+    runs-on: ubuntu-latest
+    needs: [deploy-ecr-only]
+    if: success()
+    
+    steps:
+      - name: Show next steps
+        run: |
+          echo "## 🎉 ECR Repository Setup Completed Successfully!"
+          echo ""
+          echo "### 📦 Setup Results:"
+          echo "- Environment: ${{ github.event.inputs.environment }}"
+          echo "- ECR Repository created successfully"
+          echo "- Check CloudFormation outputs for RepositoryUri"
+          echo ""
+          echo "### 🚀 Next Steps for Testing:"
+          echo "1. **Deploy Full Backend Infrastructure**: Use 'Test Backend Stack' workflow"
+          echo "   - Environment: ${{ github.event.inputs.environment }}"
+          echo "   - Action: deploy"
+          echo "   - This will create full ECS infrastructure"
+          echo ""
+          echo "### ✅ What this workflow accomplished:"
+          echo "- Deployed Backend Stack with ECR repository only"
+          echo "- ECR repository created and ready to receive images"
+          echo "- Repository URI available in CloudFormation stack outputs"
+          echo ""
+          echo "### ⚠️ Important:"
+          echo "- This is for INITIAL SETUP ONLY"
+          echo "- Run it ONCE per environment to create the ECR repository"
+          echo "- All full deployments use 'Test Backend Stack' workflow"
+

@@ -1,0 +1,147 @@
+name: Test Database Stack (NPM Package)
+
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: 'Environment to deploy'
+        required: true
+        default: 'dev'
+        type: choice
+        options:
+          - dev
+          - stg
+          - prod
+      min-capacity:
+        description: 'Minimum capacity (ACU)'
+        required: true
+        default: '0.5'
+        type: string
+      max-capacity:
+        description: 'Maximum capacity (ACU)'
+        required: true
+        default: '2'
+        type: string
+      auto-pause-minutes:
+        description: 'Auto pause after minutes of inactivity'
+        required: true
+        default: '60'
+        type: string
+      action:
+        description: 'Action to perform'
+        required: true
+        default: 'deploy'
+        type: choice
+        options:
+          - deploy
+          - destroy
+          - synth
+
+env:
+  AWS_REGION: ${{ secrets.AWS_REGION }}
+  PROJECT_NAME: test-lib
+
+jobs:
+  test-database-stack:
+    name: Test Database Stack Deployment
+    runs-on: ubuntu-latest
+    
+    permissions:
+      id-token: write
+      contents: read
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+      
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '18'
+          cache: 'npm'
+          cache-dependency-path: 'iac-lib-test/package.json'
+      
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_TO_ASSUME }}
+          aws-region: ${{ secrets.AWS_REGION }}
+          role-session-name: GitHubActions-Test-DatabaseStack-${{ github.event.inputs.environment || 'dev' }}
+      
+      - name: Install dependencies
+        run: |
+          cd iac-lib-test
+          npm ci
+      
+      - name: Show installed package version
+        run: |
+          cd iac-lib-test
+          echo "=== Installed automation-deploy-template-iac version ==="
+          npm list automation-deploy-template-iac
+      
+      - name: CDK Bootstrap (if needed)
+        run: |
+          cd iac-lib-test
+          echo "=== Checking CDK Bootstrap ==="
+          if ! aws cloudformation describe-stacks --stack-name CDKToolkit >/dev/null 2>&1; then
+            echo "🚀 Bootstrapping CDK..."
+            npx cdk bootstrap aws://$(aws sts get-caller-identity --query Account --output text)/${{ secrets.AWS_REGION }}
+          else
+            echo "✅ CDK already bootstrapped"
+          fi
+      
+      - name: Synthesize CloudFormation template
+        if: github.event.inputs.action == 'synth'
+        run: |
+          cd iac-lib-test
+          echo "=== Synthesizing Database Stack ==="
+          
+          ENVIRONMENT=${{ github.event.inputs.environment || 'dev' }}
+          
+          echo "Context parameters: --app 'npx ts-node --prefer-ts-exts bin/test-database.ts' --context environment=$ENVIRONMENT --context projectName=${{ env.PROJECT_NAME }} --context minCapacity=${{ github.event.inputs.min-capacity }} --context maxCapacity=${{ github.event.inputs.max-capacity }} --context autoPauseMinutes=${{ github.event.inputs.auto-pause-minutes }}"
+          npx cdk synth --app 'npx ts-node --prefer-ts-exts bin/test-database.ts' --context environment=$ENVIRONMENT --context projectName=${{ env.PROJECT_NAME }} --context minCapacity=${{ github.event.inputs.min-capacity }} --context maxCapacity=${{ github.event.inputs.max-capacity }} --context autoPauseMinutes=${{ github.event.inputs.auto-pause-minutes }}
+          
+          echo "✅ CloudFormation template synthesized successfully"
+      
+      - name: Deploy Database Stack
+        if: github.event.inputs.action == 'deploy'
+        run: |
+          cd iac-lib-test
+          echo "=== Deploying Database Stack from NPM Package ==="
+          
+          ENVIRONMENT=${{ github.event.inputs.environment || 'dev' }}
+          
+          echo "Context parameters: --app 'npx ts-node --prefer-ts-exts bin/test-database.ts' --context environment=$ENVIRONMENT --context projectName=${{ env.PROJECT_NAME }} --context minCapacity=${{ github.event.inputs.min-capacity }} --context maxCapacity=${{ github.event.inputs.max-capacity }} --context autoPauseMinutes=${{ github.event.inputs.auto-pause-minutes }}"
+          echo "📦 Using automation-deploy-template-iac from npm"
+          
+          npx cdk deploy --app 'npx ts-node --prefer-ts-exts bin/test-database.ts' --context environment=$ENVIRONMENT --context projectName=${{ env.PROJECT_NAME }} --context minCapacity=${{ github.event.inputs.min-capacity }} --context maxCapacity=${{ github.event.inputs.max-capacity }} --context autoPauseMinutes=${{ github.event.inputs.auto-pause-minutes }} --require-approval never
+          
+          echo "✅ Database Stack deployed successfully from NPM package"
+      
+      - name: Destroy Database Stack
+        if: github.event.inputs.action == 'destroy'
+        run: |
+          cd iac-lib-test
+          echo "=== Destroying Database Stack ==="
+          
+          ENVIRONMENT=${{ github.event.inputs.environment || 'dev' }}
+          
+          echo "Context parameters: --app 'npx ts-node --prefer-ts-exts bin/test-database.ts' --context environment=$ENVIRONMENT --context projectName=${{ env.PROJECT_NAME }} --context minCapacity=${{ github.event.inputs.min-capacity }} --context maxCapacity=${{ github.event.inputs.max-capacity }} --context autoPauseMinutes=${{ github.event.inputs.auto-pause-minutes }}"
+          echo "🗑️  Destroying stack..."
+          
+          npx cdk destroy --app 'npx ts-node --prefer-ts-exts bin/test-database.ts' --context environment=$ENVIRONMENT --context projectName=${{ env.PROJECT_NAME }} --context minCapacity=${{ github.event.inputs.min-capacity }} --context maxCapacity=${{ github.event.inputs.max-capacity }} --context autoPauseMinutes=${{ github.event.inputs.auto-pause-minutes }} --force
+          
+          echo "✅ Database Stack destroyed successfully"
+      
+      - name: Show Stack Outputs
+        if: github.event.inputs.action == 'deploy'
+        run: |
+          ENVIRONMENT=${{ github.event.inputs.environment || 'dev' }}
+          STACK_NAME="${{ env.PROJECT_NAME }}-$ENVIRONMENT-DatabaseStack"
+          
+          echo "=== Stack Outputs ==="
+          aws cloudformation describe-stacks \
+            --stack-name "$STACK_NAME" \
+            --query 'Stacks[0].Outputs' \
+            --output table || echo "No outputs available"
+
