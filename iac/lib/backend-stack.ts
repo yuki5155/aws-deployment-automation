@@ -193,6 +193,7 @@ export class BackendStack extends cdk.Stack {
 
     // Build container configuration (merges default and custom configurations)
     const containerConfigAdapter = ContainerConfigAdapter.build(
+      this,
       props,
       environment,
       containerPort,

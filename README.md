@@ -85,6 +85,7 @@ The package exports:
 - `DatabaseStack` - RDS Aurora Serverless PostgreSQL
 - `BackendStack` - ECS Fargate, ECR, ALB, task definitions
 - `FrontendStack` - S3, CloudFront, Route53
+- `SecretsStack` - AWS Secrets Manager for custom secrets
 
 **Utility Functions:**
 - CORS utilities: `getCorsEnvironmentConfig()`, `buildCorsDomainsForEnvironment()`
@@ -99,6 +100,12 @@ The package exports:
 
 **RDS Operations:**
 - `RdsRequests` - Helper for RDS database operations
+
+**Custom Container Configuration:**
+- `ContainerConfigRequests` - Configure custom environment variables
+- `CustomSecretsRequests` - Configure custom secrets from AWS Secrets Manager
+- Supports automatic secret discovery
+- Merge or override default configurations
 
 ### Example Project Structure
 
@@ -199,6 +206,79 @@ npm run dev
    Push your code to the configured branch (e.g., `main`) and GitHub Actions workflows will automatically deploy your infrastructure to AWS.
 
 
+## Custom Secrets and Environment Variables
+
+The CDK library supports adding custom secrets and environment variables to your ECS containers.
+
+### 📚 Documentation
+
+- **[Custom Container Configuration Guide](iac/CUSTOM_CONTAINER_CONFIG_GUIDE.md)** - Complete guide with examples
+- **[Architecture Compliance Summary](iac/ARCHITECTURE_COMPLIANCE_SUMMARY.md)** - Technical architecture details
+
+### ✨ Key Features
+
+- ✅ **Automatic Secret Discovery** - No command line arguments needed
+- ✅ **Multiple Secrets Support** - Load from 2, 3, or more AWS Secrets Manager entries
+- ✅ **Environment Variables** - Add custom environment variables
+- ✅ **Merge or Override** - Supplement defaults or replace them entirely
+- ✅ **Type Safe** - Full TypeScript support
+
+### 🚀 Quick Start
+
+1. **Deploy SecretsStack** (creates test secrets automatically):
+   ```bash
+   cdk deploy MyProject-dev-Secrets
+   ```
+
+2. **Deploy BackendStack** (auto-discovers secrets):
+   ```bash
+   cdk deploy MyProject-dev-BackendStack
+   ```
+
+That's it! Secrets are automatically discovered and loaded.
+
+### 📝 Example: Custom Secrets
+
+```typescript
+import { CustomSecretsRequests, ContainerConfigRequests } from 'automation-deploy-template-iac';
+
+// Define secrets to load (adapter handles the actual loading)
+const customSecretsRequests = CustomSecretsRequests.buildFromMultiple([
+  {
+    secretName: 'myapp-dev-api-keys',
+    keyMappings: [
+      { envVarName: 'STRIPE_API_KEY', secretKey: 'stripe-api-key' },
+      { envVarName: 'SENDGRID_API_KEY', secretKey: 'sendgrid-api-key' },
+    ]
+  },
+  {
+    secretName: 'myapp-dev-third-party',
+    keyMappings: [
+      { envVarName: 'TWILIO_TOKEN', secretKey: 'twilio-auth-token' },
+    ]
+  }
+]);
+
+// Add custom environment variables
+const containerConfigRequests = ContainerConfigRequests.build(
+  {
+    LOG_LEVEL: 'debug',
+    FEATURE_FLAG_ENABLED: 'true',
+  },
+  customSecretsRequests
+);
+
+// Use in BackendStack
+new BackendStack(app, 'MyBackendStack', {
+  projectName: 'myapp',
+  environment: 'dev',
+  containerConfigRequests, // Add your custom config
+  // ... other props
+});
+```
+
+See the [full guide](iac/CUSTOM_CONTAINER_CONFIG_GUIDE.md) for more examples and advanced usage.
+
 ## Database Management
 
 The project includes several utility scripts:
@@ -261,10 +341,17 @@ This project is licensed under the MIT License - see the [LICENSE](LICENSE) file
 
 For issues and questions, please refer to the relevant documentation guides listed above.
 
-### Resources
+### Documentation
 
+**General Guides:**
 - [NPM Package](https://www.npmjs.com/package/automation-deploy-template-iac)
 - [AWS CDK Documentation](https://docs.aws.amazon.com/cdk/)
+
+**Deployment Guides:**
 - [Backend Migration Guide](backend/MIGRATION_GUIDE.md)
 - [Frontend Deployment Guide](iac/FRONTEND_DEPLOYMENT_README.md)
 - [Database Deployment Guide](iac/DATABASE_DEPLOYMENT_README.md)
+
+**Configuration Guides:**
+- [Custom Container Configuration Guide](iac/CUSTOM_CONTAINER_CONFIG_GUIDE.md) ⭐ **How to add secrets & env vars**
+- [Architecture Compliance Summary](iac/ARCHITECTURE_COMPLIANCE_SUMMARY.md)

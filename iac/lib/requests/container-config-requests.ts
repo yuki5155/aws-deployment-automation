@@ -1,4 +1,4 @@
-import * as ecs from 'aws-cdk-lib/aws-ecs';
+import { CustomSecretsRequests } from './custom-secrets-requests';
 
 /**
  * Request interface for custom environment variables configuration
@@ -9,39 +9,33 @@ export interface ICustomEnvironmentVariables {
 }
 
 /**
- * Request interface for custom secrets configuration
- * These will be merged with default secrets (e.g., database credentials)
- */
-export interface ICustomSecrets {
-  readonly [key: string]: ecs.Secret;
-}
-
-/**
  * Request interface for container configuration
- * Allows users to provide custom environment variables and secrets from bin files
+ * Allows users to provide custom environment variables and secrets metadata from bin files
+ * Following layered architecture: bin file provides metadata, adapter handles resource loading
  */
 export interface IContainerConfigRequests {
   readonly customEnvironmentVariables?: ICustomEnvironmentVariables;
-  readonly customSecrets?: ICustomSecrets;
+  readonly customSecretsRequests?: CustomSecretsRequests;
   readonly overrideDefaults?: boolean; // If true, replaces defaults; if false, merges with defaults
 }
 
 /**
  * Container Configuration Requests
- * Handles validation and structuring of custom environment variables and secrets
+ * Handles validation and structuring of custom environment variables and secrets metadata
+ * Following layered architecture: only metadata is stored here, adapter handles resource loading
  */
 export class ContainerConfigRequests implements IContainerConfigRequests {
   public readonly customEnvironmentVariables?: ICustomEnvironmentVariables;
-  public readonly customSecrets?: ICustomSecrets;
+  public readonly customSecretsRequests?: CustomSecretsRequests;
   public readonly overrideDefaults: boolean;
 
   constructor(
     customEnvironmentVariables?: ICustomEnvironmentVariables,
-    customSecrets?: ICustomSecrets,
+    customSecretsRequests?: CustomSecretsRequests,
     overrideDefaults: boolean = false
   ) {
     this.customEnvironmentVariables = customEnvironmentVariables;
-    this.customSecrets = customSecrets;
+    this.customSecretsRequests = customSecretsRequests;
     this.overrideDefaults = overrideDefaults;
     
     // Validate inputs
@@ -64,14 +58,7 @@ export class ContainerConfigRequests implements IContainerConfigRequests {
       }
     }
 
-    // Validate secrets (basic check - ecs.Secret validation will be done by CDK)
-    if (this.customSecrets) {
-      for (const [key, _value] of Object.entries(this.customSecrets)) {
-        if (typeof key !== 'string' || key.trim() === '') {
-          throw new Error(`Invalid secret key: ${key}`);
-        }
-      }
-    }
+    // CustomSecretsRequests has its own validation
   }
 
   /**
@@ -85,7 +72,7 @@ export class ContainerConfigRequests implements IContainerConfigRequests {
    * Check if custom secrets are provided
    */
   public hasCustomSecrets(): boolean {
-    return !!(this.customSecrets && Object.keys(this.customSecrets).length > 0);
+    return !!(this.customSecretsRequests && this.customSecretsRequests.hasSecrets());
   }
 
   /**
@@ -100,12 +87,12 @@ export class ContainerConfigRequests implements IContainerConfigRequests {
    */
   static build(
     customEnvironmentVariables?: ICustomEnvironmentVariables,
-    customSecrets?: ICustomSecrets,
+    customSecretsRequests?: CustomSecretsRequests,
     overrideDefaults?: boolean
   ): ContainerConfigRequests {
     return new ContainerConfigRequests(
       customEnvironmentVariables,
-      customSecrets,
+      customSecretsRequests,
       overrideDefaults
     );
   }

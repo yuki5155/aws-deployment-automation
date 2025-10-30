@@ -1,8 +1,5 @@
 #!/usr/bin/env node
 import * as cdk from 'aws-cdk-lib';
-import * as ecs from 'aws-cdk-lib/aws-ecs';
-import * as secretsmanager from 'aws-cdk-lib/aws-secretsmanager';
-import * as path from 'path';
 import { BackendStack } from '../lib/backend-stack';
 import { getProjectName, getEnvironment, getContainerPort, getImageTag, getCpu, getMemory, getDesiredCount, getCdkDefaultAccount, getCdkDefaultRegion } from '../lib/config/env';
 import { getBackendDomain } from '../lib/utils/domain-utils';
@@ -10,6 +7,7 @@ import { STACK_TYPES, createStackName, createDefaultTags } from '../lib/config/c
 import { CloudformationSdkUtils } from '../lib/utils/sdks/cloudformation-sdk-utils';
 import { RdsRequests } from '../lib/requests/rds-requests';
 import { ContainerConfigRequests } from '../lib/requests/container-config-requests';
+import { CustomSecretsRequests } from '../lib/requests/custom-secrets-requests';
 
 (async () => {
   const app = new cdk.App();
@@ -50,65 +48,78 @@ import { ContainerConfigRequests } from '../lib/requests/container-config-reques
   console.log(`RDS Secret ARN: ${rdsSecretArn}`);
 
   // ============================================================================
-  // CUSTOM CONTAINER CONFIGURATION (Optional)
+  // CUSTOM CONTAINER CONFIGURATION
   // ============================================================================
-  // You can optionally configure custom environment variables and secrets
-  // that will be passed to your ECS containers.
-  //
-  // Example 1: Add custom environment variables (merged with defaults)
-  // const containerConfigRequests = ContainerConfigRequests.build(
-  //   {
-  //     CUSTOM_ENV_VAR: 'custom-value',
-  //     API_KEY: 'your-api-key',
-  //     FEATURE_FLAG_ENABLED: 'true'
-  //   }
-  // );
-  //
-  // Example 2: Add custom secrets from AWS Secrets Manager
-  // const mySecret = secretsmanager.Secret.fromSecretNameV2(
-  //   app,
-  //   'MyCustomSecret',
-  //   'my-secret-name'
-  // );
-  // const containerConfigRequests = ContainerConfigRequests.build(
-  //   undefined, // No custom env vars
-  //   {
-  //     MY_SECRET_KEY: ecs.Secret.fromSecretsManager(mySecret, 'key'),
-  //     ANOTHER_SECRET: ecs.Secret.fromSecretsManager(mySecret, 'another-key')
-  //   }
-  // );
-  //
-  // Example 3: Add both environment variables and secrets
-  // const containerConfigRequests = ContainerConfigRequests.build(
-  //   {
-  //     CUSTOM_ENV_VAR: 'custom-value',
-  //     FEATURE_FLAG_ENABLED: 'true'
-  //   },
-  //   {
-  //     API_SECRET: ecs.Secret.fromSecretsManager(mySecret, 'api-key')
-  //   }
-  // );
-  //
-  // Example 4: Override defaults (replaces all default env vars/secrets)
-  // const containerConfigRequests = ContainerConfigRequests.build(
-  //   { CUSTOM_ENV: 'value' },
-  //   { CUSTOM_SECRET: ecs.Secret.fromSecretsManager(mySecret) },
-  //   true // overrideDefaults = true
-  // );
-  //
-  // By default (overrideDefaults = false), custom configurations are merged with
-  // the default configurations. Custom values take precedence in case of conflicts.
+  // Configure custom environment variables and secrets for ECS containers
+  // Following layered architecture: pass only metadata, adapter will load secrets
+  // To use: deploy the secrets stack first with `cdk deploy <SecretsStackName>`
+  // Then pass the secret name via context: --context customSecretName=<secret-name>
   // ============================================================================
 
-  // Uncomment and configure as needed:
-  // const containerConfigRequests = ContainerConfigRequests.build(
-  //   {
-  //     // Add your custom environment variables here
-  //   },
-  //   {
-  //     // Add your custom secrets here
-  //   }
-  // );
+  // ============================================================================
+  // AUTOMATIC SECRET DISCOVERY
+  // ============================================================================
+  // Automatically discovers and loads secrets based on naming convention
+  // Pattern: ${projectName}-${environment}-{custom-secrets, api-keys, third-party-secrets, encryption-secrets}
+  // Secrets that don't exist will be gracefully skipped
+  // ============================================================================
+  
+  console.log(`\n📝 Custom Configuration: Auto-discovery mode`);
+  console.log(`Looking for secrets with pattern: ${projectName}-${environment}-*`);
+  
+  // Define expected secrets and their key mappings
+  const secretConfigurations = [
+    {
+      // Main custom secrets (from SecretsStack)
+      secretName: `${projectName}-${environment}-custom-secrets`,
+      keyMappings: [
+        { envVarName: 'CUSTOM_API_KEY', secretKey: 'api-key' },
+        { envVarName: 'CUSTOM_API_TOKEN', secretKey: 'api-token' },
+        { envVarName: 'STRIPE_API_KEY', secretKey: 'stripe-api-key' },
+        { envVarName: 'SENDGRID_API_KEY', secretKey: 'sendgrid-api-key' },
+        { envVarName: 'ENCRYPTION_KEY', secretKey: 'encryption-key' },
+        { envVarName: 'JWT_SECRET', secretKey: 'jwt-secret' },
+      ],
+    },
+    {
+      // Optional: API keys secret
+      secretName: `${projectName}-${environment}-api-keys`,
+      keyMappings: [
+        { envVarName: 'EXTERNAL_API_KEY', secretKey: 'external-api-key' },
+        { envVarName: 'PAYMENT_API_KEY', secretKey: 'payment-api-key' },
+      ],
+    },
+    {
+      // Optional: Third-party service credentials
+      secretName: `${projectName}-${environment}-third-party-secrets`,
+      keyMappings: [
+        { envVarName: 'TWILIO_AUTH_TOKEN', secretKey: 'twilio-auth-token' },
+        { envVarName: 'AWS_S3_ACCESS_KEY', secretKey: 's3-access-key' },
+      ],
+    },
+  ];
+
+  // Build custom secrets requests with all potential secrets
+  // Adapter will gracefully handle secrets that don't exist
+  const customSecretsRequests = CustomSecretsRequests.buildFromMultiple(secretConfigurations);
+
+  // Build container configuration with custom environment variables and secrets metadata
+  const containerConfigRequests = ContainerConfigRequests.build(
+    {
+      // Custom environment variables
+      CUSTOM_ENV_VAR: 'production-value',
+      FEATURE_FLAG_ENABLED: 'true',
+      LOG_LEVEL: environment === 'production' ? 'info' : 'debug',
+      CUSTOM_API_ENDPOINT: 'https://api.example.com',
+    },
+    customSecretsRequests
+  );
+
+  console.log(`✅ Custom container configuration prepared`);
+  console.log(`   - Custom environment variables: 4`);
+  console.log(`   - Secret configurations to check: ${customSecretsRequests.secretConfigurations.length}`);
+  console.log(`   - Total potential secret mappings: ${customSecretsRequests.getTotalMappingsCount()}`);
+  console.log(`   - Adapter will load secrets that exist and skip those that don't`);
 
   try {
     // BackendStackを作成
@@ -124,8 +135,7 @@ import { ContainerConfigRequests } from '../lib/requests/container-config-reques
       databaseStackName,
       isDatabaseStackDeployed,
       rdsRequests,
-      // Uncomment to use custom container configuration:
-      // containerConfigRequests,
+      containerConfigRequests,
       /* If you don't specify 'env', this stack will be environment-agnostic.
        * Account/Region-dependent features and context lookups will not work,
        * but a single synthesized template can be deployed anywhere. */

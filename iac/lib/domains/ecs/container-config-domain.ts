@@ -1,5 +1,5 @@
 import * as ecs from 'aws-cdk-lib/aws-ecs';
-import { ICustomEnvironmentVariables, ICustomSecrets } from '../../requests/container-config-requests';
+import { ICustomEnvironmentVariables } from '../../requests/container-config-requests';
 
 /**
  * Domain interface for container configuration
@@ -103,12 +103,13 @@ export class ContainerConfigDomain implements IContainerConfigDomain {
 
   /**
    * Static factory method to merge base configuration with custom configuration
+   * customSecrets are already loaded ecs.Secret objects (loaded by adapter)
    */
   static buildWithCustomConfig(
     baseEnvironmentVariables: Record<string, string>,
     baseSecrets: Record<string, ecs.Secret>,
     customEnvironmentVariables?: ICustomEnvironmentVariables,
-    customSecrets?: ICustomSecrets,
+    customSecrets?: Record<string, ecs.Secret>,
     overrideDefaults: boolean = false
   ): ContainerConfigDomain {
     const domain = new ContainerConfigDomain(
