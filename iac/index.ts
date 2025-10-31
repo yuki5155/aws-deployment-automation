@@ -14,6 +14,9 @@ export type { BackendStackProps } from './lib/backend-stack';
 export { FrontendStack } from './lib/frontend-stack';
 export type { FrontendStackProps } from './lib/frontend-stack';
 
+export { SecretsStack } from './lib/secrets-stack';
+export type { SecretsStackProps } from './lib/secrets-stack';
+
 // ============================================================================
 // Utility Functions
 // ============================================================================
@@ -63,6 +66,13 @@ export { RdsRequests } from './lib/requests/rds-requests';
 export { ContainerConfigRequests } from './lib/requests/container-config-requests';
 export type {
   IContainerConfigRequests,
-  ICustomEnvironmentVariables,
-  ICustomSecrets
+  ICustomEnvironmentVariables
 } from './lib/requests/container-config-requests';
+
+// Custom secrets requests
+export { CustomSecretsRequests } from './lib/requests/custom-secrets-requests';
+export type {
+  ICustomSecretsRequests,
+  ISecretKeyMapping,
+  ISecretConfiguration
+} from './lib/requests/custom-secrets-requests';
