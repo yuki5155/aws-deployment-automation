@@ -3,14 +3,13 @@
  * Test file demonstrating custom container configuration feature
  * This test validates:
  * 1. Custom environment variables can be added
- * 2. Custom secrets can be added
+ * 2. Custom secrets can be added (using metadata pattern)
  * 3. Configurations are properly merged with defaults
  * 4. Backward compatibility is maintained
+ * 5. Follows layered architecture (bin provides metadata, adapter loads secrets)
  */
 import 'source-map-support/register';
 import * as cdk from 'aws-cdk-lib';
-import * as ecs from 'aws-cdk-lib/aws-ecs';
-import * as secretsmanager from 'aws-cdk-lib/aws-secretsmanager';
 import {
   BackendStack,
   getProjectName,
@@ -29,7 +28,8 @@ import {
   RdsRequests,
   extractRootDomain,
   getBackendDomain,
-  ContainerConfigRequests
+  ContainerConfigRequests,
+  CustomSecretsRequests
 } from 'automation-deploy-template-iac';
 
 (async () => {
@@ -88,36 +88,48 @@ import {
   console.log('Custom environment variables:', customEnvironmentVariables);
 
   // ============================================================================
-  // TEST 2: Custom Secrets (Optional - requires existing secret)
+  // TEST 2: Automatic Secret Discovery (following layered architecture)
   // ============================================================================
-  console.log('\n📝 Test 2: Adding custom secrets (optional)');
+  console.log('\n📝 Test 2: Automatic secret discovery');
+  console.log(`Looking for secrets with pattern: ${projectName}-${environment}-*`);
+  console.log('ℹ️ Secrets that exist will be loaded, others will be skipped');
+  console.log(`   To deploy secrets: cdk deploy ${projectName}-${environment}-Secrets`);
   
-  let customSecrets;
-  const customSecretName = app.node.tryGetContext('customSecretName');
+  // Build custom secrets metadata with auto-discovery
+  // Adapter will load the actual secrets and gracefully skip those that don't exist
+  const customSecretsRequests = CustomSecretsRequests.buildFromMultiple([
+    {
+      // Main custom secrets (from SecretsStack)
+      secretName: `${projectName}-${environment}-custom-secrets`,
+      keyMappings: [
+        { envVarName: 'CUSTOM_API_KEY', secretKey: 'api-key' },
+        { envVarName: 'CUSTOM_API_TOKEN', secretKey: 'api-token' },
+        { envVarName: 'STRIPE_API_KEY', secretKey: 'stripe-api-key' },
+        { envVarName: 'SENDGRID_API_KEY', secretKey: 'sendgrid-api-key' },
+        { envVarName: 'ENCRYPTION_KEY', secretKey: 'encryption-key' },
+      ],
+    },
+    {
+      // Optional: Additional API keys
+      secretName: `${projectName}-${environment}-api-keys`,
+      keyMappings: [
+        { envVarName: 'EXTERNAL_API_KEY', secretKey: 'external-api-key' },
+      ],
+    },
+    {
+      // Optional: Third-party credentials
+      secretName: `${projectName}-${environment}-third-party-secrets`,
+      keyMappings: [
+        { envVarName: 'TWILIO_AUTH_TOKEN', secretKey: 'twilio-auth-token' },
+      ],
+    },
+  ]);
   
-  if (customSecretName) {
-    console.log(`Using custom secret: ${customSecretName}`);
-    try {
-      const mySecret = secretsmanager.Secret.fromSecretNameV2(
-        app,
-        'CustomSecret',
-        customSecretName
-      );
-      
-      customSecrets = {
-        CUSTOM_SECRET_KEY: ecs.Secret.fromSecretsManager(mySecret, 'key'),
-        API_TOKEN: ecs.Secret.fromSecretsManager(mySecret, 'api-token')
-      };
-      
-      console.log('✅ Custom secrets configured');
-    } catch (error) {
-      console.warn('⚠️ Could not configure custom secrets:', (error as Error).message);
-      console.log('Proceeding with environment variables only');
-    }
-  } else {
-    console.log('ℹ️ No custom secret specified (use --context customSecretName=<name>)');
-    console.log('Proceeding with environment variables only');
-  }
+  console.log('✅ Custom secrets metadata prepared (auto-discovery)');
+  console.log(`   - Secret configurations: ${customSecretsRequests.secretConfigurations.length}`);
+  console.log(`   - Total potential mappings: ${customSecretsRequests.getTotalMappingsCount()}`);
+  console.log(`   - Adapter will load existing secrets and skip missing ones`);
+  console.log('💡 This follows the layered architecture pattern (bin provides metadata, adapter loads resources)');
 
   // ============================================================================
   // TEST 3: Build ContainerConfigRequests
@@ -129,13 +141,13 @@ import {
 
   const containerConfigRequests = ContainerConfigRequests.build(
     customEnvironmentVariables,
-    customSecrets,
+    customSecretsRequests,
     overrideDefaults
   );
 
   console.log('✅ ContainerConfigRequests created successfully');
   console.log(`   - Has custom environment variables: ${containerConfigRequests.hasCustomEnvironmentVariables()}`);
-  console.log(`   - Has custom secrets: ${containerConfigRequests.hasCustomSecrets()}`);
+  console.log(`   - Has custom secrets metadata: ${containerConfigRequests.hasCustomSecrets()}`);
   console.log(`   - Has custom configuration: ${containerConfigRequests.hasCustomConfiguration()}`);
   console.log(`   - Override defaults: ${containerConfigRequests.overrideDefaults}`);
 
@@ -221,12 +233,23 @@ import {
   console.log('✅ Custom configuration feature: Working');
   console.log('✅ Backward compatibility: Verified');
   console.log('✅ Architecture layers: Properly integrated');
-  console.log('\nTo deploy this test stack:');
-  console.log('  cdk synth');
-  console.log('  cdk deploy');
-  console.log('\nTo test with custom secret:');
-  console.log('  cdk synth --context customSecretName=<your-secret-name>');
-  console.log('\nTo test with override mode:');
-  console.log('  cdk synth --context overrideDefaults=true');
+  console.log('\n📖 Deployment Instructions:');
+  console.log('=========================');
+  console.log('Step 1: Deploy the Secrets Stack (one time):');
+  console.log(`  cdk deploy ${projectName}-${environment}-Secrets`);
+  console.log('');
+  console.log('Step 2: Deploy test stacks with custom configuration:');
+  console.log(`  cdk deploy ${stackName}`);
+  console.log('');
+  console.log('Step 3 (Optional): Test without custom configuration:');
+  console.log(`  cdk deploy ${backwardCompatStackName}`);
+  console.log('');
+  console.log('💡 Additional Test Options:');
+  console.log('  - Test with override mode: --context overrideDefaults=true');
+  console.log('');
+  console.log('🧹 Cleanup:');
+  console.log(`  cdk destroy ${stackName}`);
+  console.log(`  cdk destroy ${backwardCompatStackName}`);
+  console.log(`  cdk destroy ${projectName}-${environment}-Secrets`);
 })();
 
