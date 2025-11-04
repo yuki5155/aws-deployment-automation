@@ -180,9 +180,12 @@ jobs:
             echo "ℹ️ No domain specified - deploying without SSL"
           fi
           
+          STACK_NAME="${{ env.PROJECT_NAME }}-$ENVIRONMENT-BackendStack"
+          
           echo "📋 Using custom configuration test file: bin/test-backend-with-custom-config.ts"
+          echo "Stack name: $STACK_NAME"
           echo "Context parameters: --app 'npx ts-node --prefer-ts-exts bin/test-backend-with-custom-config.ts' $CONTEXTS"
-          npx cdk synth --app 'npx ts-node --prefer-ts-exts bin/test-backend-with-custom-config.ts' $CONTEXTS
+          npx cdk synth $STACK_NAME --app 'npx ts-node --prefer-ts-exts bin/test-backend-with-custom-config.ts' $CONTEXTS
           
           echo "✅ CloudFormation template synthesized successfully"
       
@@ -203,7 +206,10 @@ jobs:
             echo "ℹ️ No domain specified - deploying without SSL"
           fi
           
+          STACK_NAME="${{ env.PROJECT_NAME }}-$ENVIRONMENT-BackendStack"
+          
           echo "📋 Using custom configuration test file: bin/test-backend-with-custom-config.ts"
+          echo "Stack name: $STACK_NAME"
           echo "Context parameters: --app 'npx ts-node --prefer-ts-exts bin/test-backend-with-custom-config.ts' $CONTEXTS"
           echo "📦 Using automation-deploy-template-iac from npm"
           echo "⚠️ Note: Database and Secrets stacks must be deployed first"
@@ -212,7 +218,7 @@ jobs:
           echo "  ✅ Custom environment variables"
           echo "  ✅ Custom secrets (auto-discovery)"
           
-          npx cdk deploy --app 'npx ts-node --prefer-ts-exts bin/test-backend-with-custom-config.ts' $CONTEXTS --require-approval never
+          npx cdk deploy $STACK_NAME --app 'npx ts-node --prefer-ts-exts bin/test-backend-with-custom-config.ts' $CONTEXTS --require-approval never
           
           echo "✅ Backend Stack with custom configuration deployed successfully from NPM package"
       
@@ -230,11 +236,14 @@ jobs:
             CONTEXTS="$CONTEXTS --context rootDomain=${{ secrets.ROOT_DOMAIN }}"
           fi
           
+          STACK_NAME="${{ env.PROJECT_NAME }}-$ENVIRONMENT-BackendStack"
+          
           echo "📋 Using custom configuration test file: bin/test-backend-with-custom-config.ts"
+          echo "Stack name: $STACK_NAME"
           echo "Context parameters: --app 'npx ts-node --prefer-ts-exts bin/test-backend-with-custom-config.ts' $CONTEXTS"
           echo "🗑️  Destroying stack..."
           
-          npx cdk destroy --app 'npx ts-node --prefer-ts-exts bin/test-backend-with-custom-config.ts' $CONTEXTS --force
+          npx cdk destroy $STACK_NAME --app 'npx ts-node --prefer-ts-exts bin/test-backend-with-custom-config.ts' $CONTEXTS --force
           
           echo "✅ Backend Stack destroyed successfully"
       

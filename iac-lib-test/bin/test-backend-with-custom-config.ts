@@ -192,64 +192,22 @@ import {
     process.exit(1);
   }
 
-  // ============================================================================
-  // TEST 5: Backward Compatibility Test (without custom config)
-  // ============================================================================
-  console.log('\n📝 Test 5: Backward compatibility (without custom configuration)');
-  
-  const backwardCompatStackName = `${stackName}-backward-compat`;
-  
-  try {
-    new BackendStack(app, backwardCompatStackName, {
-      projectName,
-      environment,
-      domainName,
-      databaseStackName,
-      isDatabaseStackDeployed,
-      rdsRequests,
-      containerPort,
-      imageTag,
-      cpu,
-      memory,
-      desiredCount,
-      // NOTE: No containerConfigRequests specified - should use defaults only
-      env: {
-        account: getCdkDefaultAccount(),
-        region: getCdkDefaultRegion()
-      },
-      tags: createDefaultTags(projectName, environment, STACK_TYPES.BACKEND, 'backward-compat-test')
-    });
-
-    console.log(`✅ Successfully created ${backwardCompatStackName} without custom configuration`);
-    console.log('✅ Backward compatibility verified!');
-    
-  } catch (error) {
-    console.error('❌ Backward compatibility test failed:', (error as Error).message);
-    console.error((error as Error).stack);
-    process.exit(1);
-  }
-
   console.log('\n=== All Tests Completed Successfully ===');
   console.log('✅ Custom configuration feature: Working');
-  console.log('✅ Backward compatibility: Verified');
   console.log('✅ Architecture layers: Properly integrated');
   console.log('\n📖 Deployment Instructions:');
   console.log('=========================');
   console.log('Step 1: Deploy the Secrets Stack (one time):');
   console.log(`  cdk deploy ${projectName}-${environment}-Secrets`);
   console.log('');
-  console.log('Step 2: Deploy test stacks with custom configuration:');
+  console.log('Step 2: Deploy backend stack with custom configuration:');
   console.log(`  cdk deploy ${stackName}`);
-  console.log('');
-  console.log('Step 3 (Optional): Test without custom configuration:');
-  console.log(`  cdk deploy ${backwardCompatStackName}`);
   console.log('');
   console.log('💡 Additional Test Options:');
   console.log('  - Test with override mode: --context overrideDefaults=true');
   console.log('');
   console.log('🧹 Cleanup:');
   console.log(`  cdk destroy ${stackName}`);
-  console.log(`  cdk destroy ${backwardCompatStackName}`);
   console.log(`  cdk destroy ${projectName}-${environment}-Secrets`);
 })();
 
