@@ -21,14 +21,6 @@ on:
           - deploy
           - destroy
           - synth
-      overrideDefaults:
-        description: 'Override default environment variables'
-        required: false
-        default: 'false'
-        type: choice
-        options:
-          - 'true'
-          - 'false'
 
 env:
   AWS_REGION: ${{ secrets.AWS_REGION }}
@@ -188,11 +180,6 @@ jobs:
             echo "ℹ️ No domain specified - deploying without SSL"
           fi
           
-          if [ "${{ github.event.inputs.overrideDefaults }}" = "true" ]; then
-            CONTEXTS="$CONTEXTS --context overrideDefaults=true"
-            echo "⚙️ Override defaults: enabled"
-          fi
-          
           echo "📋 Using custom configuration test file: bin/test-backend-with-custom-config.ts"
           echo "Context parameters: --app 'npx ts-node --prefer-ts-exts bin/test-backend-with-custom-config.ts' $CONTEXTS"
           npx cdk synth --app 'npx ts-node --prefer-ts-exts bin/test-backend-with-custom-config.ts' $CONTEXTS
@@ -214,11 +201,6 @@ jobs:
             echo "🌐 Domain: api-$ENVIRONMENT.${{ secrets.ROOT_DOMAIN }}"
           else
             echo "ℹ️ No domain specified - deploying without SSL"
-          fi
-          
-          if [ "${{ github.event.inputs.overrideDefaults }}" = "true" ]; then
-            CONTEXTS="$CONTEXTS --context overrideDefaults=true"
-            echo "⚙️ Override defaults: enabled"
           fi
           
           echo "📋 Using custom configuration test file: bin/test-backend-with-custom-config.ts"
@@ -246,10 +228,6 @@ jobs:
           CONTEXTS="--context environment=$ENVIRONMENT --context projectName=${{ env.PROJECT_NAME }} --context hasImages=true"
           if [ -n "${{ secrets.ROOT_DOMAIN }}" ]; then
             CONTEXTS="$CONTEXTS --context rootDomain=${{ secrets.ROOT_DOMAIN }}"
-          fi
-          
-          if [ "${{ github.event.inputs.overrideDefaults }}" = "true" ]; then
-            CONTEXTS="$CONTEXTS --context overrideDefaults=true"
           fi
           
           echo "📋 Using custom configuration test file: bin/test-backend-with-custom-config.ts"
@@ -288,7 +266,6 @@ jobs:
           echo "- **Environment**: ${{ github.event.inputs.environment || 'dev' }}" >> $GITHUB_STEP_SUMMARY
           echo "- **Project Name**: ${{ env.PROJECT_NAME }}" >> $GITHUB_STEP_SUMMARY
           echo "- **Stack Name**: ${{ env.PROJECT_NAME }}-${{ github.event.inputs.environment || 'dev' }}-BackendStack" >> $GITHUB_STEP_SUMMARY
-          echo "- **Override Defaults**: ${{ github.event.inputs.overrideDefaults || 'false' }}" >> $GITHUB_STEP_SUMMARY
           echo "- **Status**: ${{ job.status }}" >> $GITHUB_STEP_SUMMARY
           
           if [ "${{ github.event.inputs.action }}" == "deploy" ] && [ "${{ job.status }}" == "success" ]; then
