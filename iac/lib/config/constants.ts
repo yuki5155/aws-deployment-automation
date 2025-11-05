@@ -23,6 +23,7 @@ export const STACK_TYPES = {
   DATABASE: 'Database',
   BACKEND: 'Backend',
   FRONTEND: 'Frontend',
+  SECRETS: 'Secrets',
 } as const;
 
 export type StackType = typeof STACK_TYPES[keyof typeof STACK_TYPES];

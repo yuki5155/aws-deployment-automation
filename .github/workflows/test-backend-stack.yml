@@ -1,0 +1,245 @@
+name: Test Backend Stack (NPM Package)
+
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: 'Environment to deploy'
+        required: true
+        default: 'dev'
+        type: choice
+        options:
+          - dev
+          - stg
+          - prod
+      action:
+        description: 'Action to perform'
+        required: true
+        default: 'synth'
+        type: choice
+        options:
+          - deploy
+          - destroy
+          - synth
+
+env:
+  AWS_REGION: ${{ secrets.AWS_REGION }}
+  ROOT_DOMAIN: ${{ secrets.ROOT_DOMAIN }}
+  PROJECT_NAME: test-lib
+
+jobs:
+  # Build and push Docker image to ECR
+  build-and-push:
+    name: Build & Push Image
+    runs-on: ubuntu-latest
+    if: github.event.inputs.action == 'deploy'
+    
+    permissions:
+      id-token: write
+      contents: read
+    
+    outputs:
+      image-uri: ${{ steps.build-image.outputs.image-uri }}
+      environment: ${{ steps.set-env.outputs.environment }}
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+      
+      - name: Set environment
+        id: set-env
+        run: |
+          echo "environment=${{ github.event.inputs.environment }}" >> $GITHUB_OUTPUT
+      
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_TO_ASSUME }}
+          aws-region: ${{ secrets.AWS_REGION }}
+          role-session-name: GitHubActions-Test-Backend-Build-${{ steps.set-env.outputs.environment }}
+      
+      - name: Get ECR repository name
+        id: get-repository
+        run: |
+          STACK_NAME="${{ env.PROJECT_NAME }}-${{ steps.set-env.outputs.environment }}-BackendStack"
+          
+          # CloudFormationスタックからECRリポジトリ名を取得
+          REPOSITORY_NAME=$(aws cloudformation describe-stacks \
+            --stack-name $STACK_NAME \
+            --query 'Stacks[0].Outputs[?OutputKey==`ECRRepositoryName`].OutputValue' \
+            --output text 2>/dev/null || echo "")
+          
+          if [ -z "$REPOSITORY_NAME" ] || [ "$REPOSITORY_NAME" = "None" ]; then
+            echo "⚠️ ECR repository not found - will be created during deployment"
+            REPOSITORY_NAME="${{ env.PROJECT_NAME }}-${{ steps.set-env.outputs.environment }}-backend"
+          fi
+          
+          echo "repository-name=$REPOSITORY_NAME" >> $GITHUB_OUTPUT
+          echo "ECR Repository: $REPOSITORY_NAME"
+      
+      - name: Login to Amazon ECR
+        id: login-ecr
+        uses: aws-actions/amazon-ecr-login@v2
+      
+      - name: Build and push image
+        id: build-image
+        run: |
+          cd backend
+          
+          ECR_REPOSITORY="${{ steps.get-repository.outputs.repository-name }}"
+          ECR_REGISTRY="${{ steps.login-ecr.outputs.registry }}"
+          IMAGE_TAG="latest"
+          
+          echo "=== Building Docker image ==="
+          echo "Repository: $ECR_REPOSITORY"
+          echo "Registry: $ECR_REGISTRY"
+          echo "Image Tag: $IMAGE_TAG"
+          
+          # Docker イメージをビルド
+          docker build -f dockers/Dockerfile.prod -t $ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG .
+          
+          echo "=== Pushing to ECR ==="
+          docker push $ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG || {
+            echo "❌ Push failed - ECR repository may not exist yet"
+            echo "Will be created during stack deployment"
+            exit 0
+          }
+          
+          echo "image-uri=$ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG" >> $GITHUB_OUTPUT
+          echo "=== Image pushed successfully ==="
+          echo "Image URI: $ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG"
+
+  test-backend-stack:
+    name: Test Backend Stack Deployment
+    runs-on: ubuntu-latest
+    if: |
+      always() &&
+      (github.event.inputs.action == 'deploy' || 
+       github.event.inputs.action == 'synth' || 
+       github.event.inputs.action == 'destroy')
+    needs: [build-and-push]
+    
+    permissions:
+      id-token: write
+      contents: read
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+      
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '18'
+          cache: 'npm'
+          cache-dependency-path: 'iac-lib-test/package.json'
+      
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_TO_ASSUME }}
+          aws-region: ${{ secrets.AWS_REGION }}
+          role-session-name: GitHubActions-Test-BackendStack-${{ github.event.inputs.environment || 'dev' }}
+      
+      - name: Install dependencies
+        run: |
+          cd iac-lib-test
+          npm ci
+      
+      - name: Show installed package version
+        run: |
+          cd iac-lib-test
+          echo "=== Installed automation-deploy-template-iac version ==="
+          npm list automation-deploy-template-iac
+      
+      - name: CDK Bootstrap (if needed)
+        run: |
+          cd iac-lib-test
+          echo "=== Checking CDK Bootstrap ==="
+          if ! aws cloudformation describe-stacks --stack-name CDKToolkit >/dev/null 2>&1; then
+            echo "🚀 Bootstrapping CDK..."
+            npx cdk bootstrap aws://$(aws sts get-caller-identity --query Account --output text)/${{ secrets.AWS_REGION }}
+          else
+            echo "✅ CDK already bootstrapped"
+          fi
+      
+      - name: Synthesize CloudFormation template
+        if: github.event.inputs.action == 'synth'
+        run: |
+          cd iac-lib-test
+          echo "=== Synthesizing Backend Stack ==="
+          
+          ENVIRONMENT=${{ github.event.inputs.environment || 'dev' }}
+          
+          # Build context parameters
+          CONTEXTS="--context environment=$ENVIRONMENT --context projectName=${{ env.PROJECT_NAME }} --context hasImages=true"
+          if [ -n "${{ secrets.ROOT_DOMAIN }}" ]; then
+            CONTEXTS="$CONTEXTS --context rootDomain=${{ secrets.ROOT_DOMAIN }}"
+            echo "🌐 Domain: api-$ENVIRONMENT.${{ secrets.ROOT_DOMAIN }}"
+          else
+            echo "ℹ️ No domain specified - deploying without SSL"
+          fi
+          
+          echo "Context parameters: --app 'npx ts-node --prefer-ts-exts bin/test-backend.ts' $CONTEXTS"
+          npx cdk synth --app 'npx ts-node --prefer-ts-exts bin/test-backend.ts' $CONTEXTS
+          
+          echo "✅ CloudFormation template synthesized successfully"
+      
+      - name: Deploy Backend Stack
+        if: github.event.inputs.action == 'deploy'
+        run: |
+          cd iac-lib-test
+          echo "=== Deploying Backend Stack from NPM Package ==="
+          
+          ENVIRONMENT=${{ github.event.inputs.environment || 'dev' }}
+          
+          # Build context parameters (matching original deploy-backend.yml)
+          CONTEXTS="--context environment=$ENVIRONMENT --context projectName=${{ env.PROJECT_NAME }} --context hasImages=true --context containerPort=8000 --context cpu=256 --context memory=512 --context desiredCount=1 --context imageTag=latest"
+          if [ -n "${{ secrets.ROOT_DOMAIN }}" ]; then
+            CONTEXTS="$CONTEXTS --context rootDomain=${{ secrets.ROOT_DOMAIN }}"
+            echo "🌐 Domain: api-$ENVIRONMENT.${{ secrets.ROOT_DOMAIN }}"
+          else
+            echo "ℹ️ No domain specified - deploying without SSL"
+          fi
+          
+          echo "Context parameters: --app 'npx ts-node --prefer-ts-exts bin/test-backend.ts' $CONTEXTS"
+          echo "📦 Using automation-deploy-template-iac from npm"
+          echo "⚠️ Note: Database stack must be deployed first"
+          
+          npx cdk deploy --app 'npx ts-node --prefer-ts-exts bin/test-backend.ts' $CONTEXTS --require-approval never
+          
+          echo "✅ Backend Stack deployed successfully from NPM package"
+      
+      - name: Destroy Backend Stack
+        if: github.event.inputs.action == 'destroy'
+        run: |
+          cd iac-lib-test
+          echo "=== Destroying Backend Stack ==="
+          
+          ENVIRONMENT=${{ github.event.inputs.environment || 'dev' }}
+          
+          # Build context parameters
+          CONTEXTS="--context environment=$ENVIRONMENT --context projectName=${{ env.PROJECT_NAME }} --context hasImages=true"
+          if [ -n "${{ secrets.ROOT_DOMAIN }}" ]; then
+            CONTEXTS="$CONTEXTS --context rootDomain=${{ secrets.ROOT_DOMAIN }}"
+          fi
+          
+          echo "Context parameters: --app 'npx ts-node --prefer-ts-exts bin/test-backend.ts' $CONTEXTS"
+          echo "🗑️  Destroying stack..."
+          
+          npx cdk destroy --app 'npx ts-node --prefer-ts-exts bin/test-backend.ts' $CONTEXTS --force
+          
+          echo "✅ Backend Stack destroyed successfully"
+      
+      - name: Show Stack Outputs
+        if: github.event.inputs.action == 'deploy'
+        run: |
+          ENVIRONMENT=${{ github.event.inputs.environment || 'dev' }}
+          STACK_NAME="${{ env.PROJECT_NAME }}-$ENVIRONMENT-BackendStack"
+          
+          echo "=== Stack Outputs ==="
+          aws cloudformation describe-stacks \
+            --stack-name "$STACK_NAME" \
+            --query 'Stacks[0].Outputs' \
+            --output table || echo "No outputs available"
+

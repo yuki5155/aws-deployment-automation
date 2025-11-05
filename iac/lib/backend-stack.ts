@@ -29,6 +29,8 @@ import { EcsFargateTaskDefinitionService } from './constructs/ecs/ecs-fargate-ta
 import { RdsRequests } from './requests/rds-requests';
 import { RdsDatabaseConfigAdapter } from './adapters/backend-stack/rds-database-config-adapter';
 import { EcsFargateServiceAdapter } from './adapters/backend-stack/ecs-fargate-service-adapter';
+import { ContainerConfigRequests } from './requests/container-config-requests';
+import { ContainerConfigAdapter } from './adapters/backend-stack/container-config-adapter';
 
 export interface BackendStackProps extends cdk.StackProps {
   environment?: string;
@@ -43,6 +45,8 @@ export interface BackendStackProps extends cdk.StackProps {
   databaseStackName?: string;
   isDatabaseStackDeployed: boolean;
   rdsRequests?: RdsRequests;
+  // Custom container configuration (optional)
+  containerConfigRequests?: ContainerConfigRequests;
 }
 
 export class BackendStack extends cdk.Stack {
@@ -187,6 +191,17 @@ export class BackendStack extends cdk.Stack {
     // Get database information (if database stack is deployed)
     const databaseConfig = RdsDatabaseConfigAdapter.build(this, props, environment, this.projectName).toDomain();
 
+    // Build container configuration (merges default and custom configurations)
+    const containerConfigAdapter = ContainerConfigAdapter.build(
+      this,
+      props,
+      environment,
+      containerPort,
+      databaseConfig,
+      props.domainName
+    );
+    const containerConfig = containerConfigAdapter.toDomain();
+
     // Add migration-specific container (only when database exists)
     let migrationContainer;
     if (isDatabaseStackDeployed) {
@@ -234,17 +249,10 @@ export class BackendStack extends cdk.Stack {
         streamPrefix: 'backend',
         logGroup: logGroup,
       }),
-      environment: {
-        ENV: environment,
-        PORT: containerPort.toString(),
-        SKIP_MIGRATIONS: 'true', // Skip migrations in app container
-        DEPLOYMENT_TIMESTAMP: new Date().toISOString(), // Track deployment time
-        // CORS configuration (domain-based)
-        ...this.buildCorsEnvironmentConfig(environment, props.domainName),
-        // Database connection information
-        ...(databaseConfig.environmentVariables || {}),
-      },
-      secrets: databaseConfig.secrets,
+      // Use merged environment variables from container config
+      environment: containerConfig.getEnvironmentVariables(),
+      // Use merged secrets from container config
+      secrets: containerConfig.getSecrets(),
       // Direct uvicorn command - no migration startup
       command: ['uvicorn', 'app.main:app', '--host', '0.0.0.0', '--port', containerPort.toString()],
       healthCheck: {
@@ -435,11 +443,6 @@ export class BackendStack extends cdk.Stack {
     return ec2.Vpc.fromLookup(this, 'ImportedVpc', {
       tags: createVpcLookupTags(this.projectName, environment),
     });
-  }
-
-  private buildCorsEnvironmentConfig(environment: string, domainName?: string) {
-    const rootDomain = domainName ? extractRootDomain(domainName) : undefined;
-    return getCorsEnvironmentConfig(environment, rootDomain);
   }
 
   private setupSSLAndDomain(domainName: string): void {

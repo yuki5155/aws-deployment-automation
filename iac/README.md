@@ -1,20 +1,33 @@
 # Infrastructure as Code (IaC)
 
-このディレクトリには、automation-deploy-templateプロジェクトのAWSインフラストラクチャ定義が含まれています。
+This directory contains AWS infrastructure definitions for the automation-deploy-template project.
 
-## 概要
+## 📚 Documentation
 
-- **ネットワークスタック**: VPC、サブネット、NATゲートウェイの設定
-- **バックエンドスタック**: ECS Fargate、ALB、ECR、SSL/TLS証明書の設定
-- **フロントエンドスタック**: S3、CloudFront、Route53、SSL証明書の設定
+### Essential Documentation
+- **[Custom Container Configuration Guide](CUSTOM_CONTAINER_CONFIG_GUIDE.md)** ⭐ How to add custom secrets and environment variables
+- **[Architecture Compliance Summary](ARCHITECTURE_COMPLIANCE_SUMMARY.md)** - Technical architecture details
 
-## 前提条件
+### Deployment Guides
+- [Frontend Deployment](FRONTEND_DEPLOYMENT_README.md)
+- [Database Deployment](DATABASE_DEPLOYMENT_README.md)
+- [Database Cleanup](DATABASE_CLEANUP_GUIDE.md)
 
-- Node.js 18以上
-- AWS CLI設定済み
+## Overview
+
+- **Network Stack**: VPC, subnets, NAT Gateway configuration
+- **Database Stack**: RDS Aurora Serverless PostgreSQL configuration
+- **Backend Stack**: ECS Fargate, ALB, ECR, SSL/TLS certificate configuration
+- **Frontend Stack**: S3, CloudFront, Route53, SSL certificate configuration
+- **Secrets Stack**: Custom secrets management with AWS Secrets Manager
+
+## Prerequisites
+
+- Node.js 18 or higher
+- AWS CLI configured
 - AWS CDK v2
 
-## セットアップ
+## Setup
 
 ```bash
 cd iac
@@ -22,83 +35,146 @@ npm install
 npm run build
 ```
 
-## GitHub Secrets設定
+## GitHub Secrets Configuration
 
-GitHub ActionsでのCI/CDデプロイを使用する場合、以下のSecretsを設定してください：
+If using GitHub Actions for CI/CD deployment, configure the following secrets:
 
-### 📋 必須のSecrets
+### 📋 Required Secrets
 
-| Secret名 | 説明 | 例 |
+| Secret Name | Description | Example |
 |----------|------|-----|
-| `AWS_ROLE_TO_ASSUME` | GitHub Actions用IAMロールARN | `arn:aws:iam::123456789012:role/GitHubActionsRole-AutomationDeploy` |
-| `AWS_REGION` | AWSリージョン | `ap-northeast-1` |
+| `AWS_ROLE_TO_ASSUME` | IAM Role ARN for GitHub Actions | `arn:aws:iam::123456789012:role/GitHubActionsRole-AutomationDeploy` |
+| `AWS_REGION` | AWS Region | `ap-northeast-1` |
 
-### 🔧 オプションのSecrets
+### 🔧 Optional Secrets
 
-| Secret名 | 説明 | 例 | 用途 |
+| Secret Name | Description | Example | Purpose |
 |----------|------|-----|------|
-| `ROOT_DOMAIN` | ルートドメイン名 | `yourdomain.com` | カスタムドメインでのデプロイ（環境ごとのサブドメインが自動生成される） |
+| `ROOT_DOMAIN` | Root domain name | `yourdomain.com` | Deploy with custom domain (subdomains automatically generated per environment) |
 
-> **重要**: `BACKEND_DOMAIN_NAME`や`FRONTEND_DOMAIN_NAME`は設定**しません**。
-> `ROOT_DOMAIN`から自動的に生成されます。
+> **Important**: Do **NOT** set `BACKEND_DOMAIN_NAME` or `FRONTEND_DOMAIN_NAME`.
+> They are automatically generated from `ROOT_DOMAIN`.
 
-### 📡 環境ごとのドメイン自動生成
+### 📡 Automatic Domain Generation per Environment
 
-`ROOT_DOMAIN` を設定すると、以下の形式でドメインが**自動生成**されます：
+When `ROOT_DOMAIN` is set, domains are **automatically generated** in the following format:
 
-#### Dev環境
-- バックエンド: `devapi.{ROOT_DOMAIN}` (例: `devapi.yourdomain.com`)
-- フロントエンド: `dev.{ROOT_DOMAIN}` (例: `dev.yourdomain.com`)
+#### Dev Environment
+- Backend: `devapi.{ROOT_DOMAIN}` (e.g., `devapi.yourdomain.com`)
+- Frontend: `dev.{ROOT_DOMAIN}` (e.g., `dev.yourdomain.com`)
 
-#### Stg環境
-- バックエンド: `stgapi.{ROOT_DOMAIN}` (例: `stgapi.yourdomain.com`)
-- フロントエンド: `stg.{ROOT_DOMAIN}` (例: `stg.yourdomain.com`)
+#### Stg Environment
+- Backend: `stgapi.{ROOT_DOMAIN}` (e.g., `stgapi.yourdomain.com`)
+- Frontend: `stg.{ROOT_DOMAIN}` (e.g., `stg.yourdomain.com`)
 
-#### Prod環境
-- バックエンド: `api.{ROOT_DOMAIN}` (例: `api.yourdomain.com`)
-- フロントエンド: `{ROOT_DOMAIN}` (例: `yourdomain.com`)
+#### Prod Environment
+- Backend: `api.{ROOT_DOMAIN}` (e.g., `api.yourdomain.com`)
+- Frontend: `{ROOT_DOMAIN}` (e.g., `yourdomain.com`)
 
-### 🚫 設定不要なSecrets
+### 🚫 Secrets NOT to Configure
 
-以下のSecretsは**設定しないでください**（`ROOT_DOMAIN`から自動生成されます）：
+Do **NOT** configure the following secrets (they are auto-generated from `ROOT_DOMAIN`):
 - `BACKEND_DOMAIN_NAME` ❌
 - `FRONTEND_DOMAIN_NAME` ❌
 - `DOMAIN_NAME` ❌
 
-### 🔄 CORS設定の自動化
+### 🔄 Automatic CORS Configuration
 
-`ROOT_DOMAIN`を設定すると、以下が自動的に設定されます：
+When `ROOT_DOMAIN` is set, the following are automatically configured:
 
-#### バックエンド（ECS）の環境変数
+#### Backend (ECS) Environment Variables
 ```bash
-# 自動生成される環境変数
-CORS_IS_LOCAL=false                    # クラウド環境では常にfalse
-CORS_DOMAINS=dev.yourdomain.com,stg.yourdomain.com,yourdomain.com  # 環境に応じて自動生成
+# Automatically generated environment variables
+CORS_IS_LOCAL=false                    # Always false in cloud environment
+CORS_DOMAINS=dev.yourdomain.com,stg.yourdomain.com,yourdomain.com  # Auto-generated per environment
 CORS_ALLOW_CREDENTIALS=true
 CORS_MAX_AGE=600
 ```
 
-#### フロントエンド（ビルド時）の環境変数
+### 🔐 Adding Custom Secrets and Environment Variables
+
+You can add custom secrets and environment variables to your ECS containers.
+
+#### 📖 Detailed Guide
+**See [Custom Container Configuration Guide](CUSTOM_CONTAINER_CONFIG_GUIDE.md)**
+
+#### ✨ Key Features
+- ✅ **Automatic Secret Discovery** - No command line arguments needed
+- ✅ **Multiple Secrets Support** - Load from 2, 3, or more AWS Secrets Manager entries
+- ✅ **Add Environment Variables** - Add custom environment variables
+- ✅ **Merge or Override** - Supplement defaults or completely replace them
+- ✅ **Type Safe** - Full TypeScript support
+
+#### 🚀 Quick Start
+
 ```bash
-# CDKのOutputとして提供される
-VITE_BACKEND_DOMAIN=api.yourdomain.com  # 環境に応じて自動生成
-VITE_IS_LOCAL=false                     # クラウド環境では常にfalse
-VITE_BACKEND_PORT=                      # クラウド環境では空文字
+# 1. Deploy SecretsStack (automatically creates test secrets)
+cdk deploy MyProject-dev-Secrets
+
+# 2. Deploy BackendStack (auto-discovers secrets)
+cdk deploy MyProject-dev-BackendStack
 ```
 
-### 🛠️ GitHub Secrets設定手順
+Secrets are automatically discovered and loaded!
 
-1. GitHubリポジトリページで **Settings** タブをクリック
-2. 左サイドバーの **Secrets and variables** → **Actions** をクリック
-3. **New repository secret** ボタンをクリック
-4. 上記のSecret名と値を一つずつ追加
+#### 📝 Usage Example
 
-### 📝 IAMロールの作成
+```typescript
+import { 
+  CustomSecretsRequests, 
+  ContainerConfigRequests 
+} from 'automation-deploy-template-iac';
 
-GitHubActions用のIAMロールは、`iac/cloudformation/github-actions-role.yaml` を使用して作成できます：
+// Define secrets to load (adapter handles the actual loading)
+const customSecretsRequests = CustomSecretsRequests.buildFromMultiple([
+  {
+    secretName: 'myapp-dev-api-keys',
+    keyMappings: [
+      { envVarName: 'STRIPE_API_KEY', secretKey: 'stripe-api-key' },
+      { envVarName: 'SENDGRID_API_KEY', secretKey: 'sendgrid-api-key' },
+    ]
+  }
+]);
+
+// Add custom environment variables
+const containerConfigRequests = ContainerConfigRequests.build(
+  {
+    LOG_LEVEL: 'debug',
+    FEATURE_FLAG_ENABLED: 'true',
+  },
+  customSecretsRequests
+);
+
+// Use in BackendStack
+new BackendStack(app, 'MyBackendStack', {
+  containerConfigRequests, // Add your custom configuration
+  // ... other properties
+});
+```
+
+For detailed examples and advanced usage, see the [complete guide](CUSTOM_CONTAINER_CONFIG_GUIDE.md).
+
+#### Frontend (Build Time) Environment Variables
+```bash
+# Provided as CDK Output
+VITE_BACKEND_DOMAIN=api.yourdomain.com  # Auto-generated per environment
+VITE_IS_LOCAL=false                     # Always false in cloud environment
+VITE_BACKEND_PORT=                      # Empty string in cloud environment
+```
+
+### 🛠️ GitHub Secrets Configuration Steps
+
+1. Click the **Settings** tab on your GitHub repository page
+2. Click **Secrets and variables** → **Actions** in the left sidebar
+3. Click the **New repository secret** button
+4. Add each of the above secret names and values one by one
+
+### 📝 Creating IAM Role
+
+The IAM role for GitHub Actions can be created using `iac/cloudformation/github-actions-role.yaml`:
 
 ```bash
-# CloudFormationでIAMロールを作成
+# Create IAM role with CloudFormation
 aws cloudformation create-stack \
   --stack-name github-actions-automation-deploy \
   --template-body file://iac/cloudformation/github-actions-role.yaml \
@@ -109,114 +185,114 @@ aws cloudformation create-stack \
   --capabilities CAPABILITY_NAMED_IAM
 ```
 
-作成されたロールのARNを `AWS_ROLE_TO_ASSUME` シークレットに設定してください。
+Set the ARN of the created role to the `AWS_ROLE_TO_ASSUME` secret.
 
-## デプロイ
+## Deployment
 
-### 1. ネットワークスタックのデプロイ
+### 1. Deploy Network Stack
 
 ```bash
-# 開発環境（標準構成）
+# Development environment (standard configuration)
 npx cdk deploy dev-NetworkStack --app "node bin/network.js" --context environment=dev --context costLevel=standard
 
-# 本番環境（高可用性構成）
+# Production environment (high-availability configuration)
 npx cdk deploy prod-NetworkStack --app "node bin/network.js" --context environment=prod --context costLevel=high-availability
 ```
 
-### 2. バックエンドスタックのデプロイ
+### 2. Deploy Backend Stack
 
 ```bash
-# 開発環境
+# Development environment
 npx cdk deploy dev-BackendStack --app "node bin/backend.js" --context environment=dev --context rootDomain=yourdomain.com
 
-# 本番環境  
+# Production environment  
 npx cdk deploy prod-BackendStack --app "node bin/backend.js" --context environment=prod --context rootDomain=yourdomain.com
 ```
 
-> **注意**: `rootDomain`を指定すると、環境に応じて以下のように自動生成されます：
+> **Note**: When `rootDomain` is specified, it is automatically generated per environment as follows:
 > - Dev: `devapi.yourdomain.com`
 > - Prod: `api.yourdomain.com`
 
-### 3. フロントエンドスタックのデプロイ
+### 3. Deploy Frontend Stack
 
-#### スクリプトを使用したデプロイ（推奨）
+#### Deploy Using Script (Recommended)
 ```bash
-# 開発環境にデプロイ
+# Deploy to development environment
 ./deploy-frontend.sh dev deploy standard
 
-# ステージング環境にデプロイ
+# Deploy to staging environment
 ./deploy-frontend.sh stg deploy standard
 
-# 本番環境にデプロイ（高可用性設定）
+# Deploy to production environment (high-availability configuration)
 ./deploy-frontend.sh prod deploy high-availability
 ```
 
-#### 手動CDKデプロイ
+#### Manual CDK Deploy
 ```bash
-# 開発環境
+# Development environment
 npx cdk deploy dev-FrontendStack --app "node bin/frontend.js" --context environment=dev --context rootDomain=yourdomain.com
 
-# 本番環境
+# Production environment
 npx cdk deploy prod-FrontendStack --app "node bin/frontend.js" --context environment=prod --context rootDomain=yourdomain.com
 ```
 
-> **注意**: `rootDomain`を指定すると、環境に応じて以下のように自動生成されます：
+> **Note**: When `rootDomain` is specified, it is automatically generated per environment as follows:
 > - Dev: `dev.yourdomain.com`
 > - Prod: `yourdomain.com`
 
-> **🚀 完全自動化**: フロントエンドデプロイでは、ドメイン名を指定するだけでSSL証明書作成・Route53設定まで全て自動で処理されます！
+> **🚀 Fully Automated**: Frontend deployment automatically handles everything from SSL certificate creation to Route53 configuration just by specifying the domain name!
 
-詳細については [FRONTEND_DEPLOYMENT_README.md](./FRONTEND_DEPLOYMENT_README.md) を参照してください。
+For details, see [FRONTEND_DEPLOYMENT_README.md](./FRONTEND_DEPLOYMENT_README.md).
 
-## コストレベル
+## Cost Levels
 
 ### minimal
-- パブリックサブネットのみ
-- NATゲートウェイなし
-- CloudFront Price Class: 100（北米・ヨーロッパのみ）
-- 最小コスト
+- Public subnets only
+- No NAT Gateway
+- CloudFront Price Class: 100 (North America & Europe only)
+- Minimum cost
 
 ### standard
-- パブリック＋プライベートサブネット
-- NATゲートウェイ x1
-- CloudFront Price Class: 200（アジアパシフィックも含む）
-- バランス型
+- Public + Private subnets
+- NAT Gateway x1
+- CloudFront Price Class: 200 (includes Asia Pacific)
+- Balanced
 
 ### high-availability
-- パブリック＋プライベートサブネット
-- NATゲートウェイ x2（各AZ）
-- CloudFront Price Class: ALL（全リージョン）
-- 高可用性
+- Public + Private subnets
+- NAT Gateway x2 (per AZ)
+- CloudFront Price Class: ALL (all regions)
+- High availability
 
-## 環境変数
+## Environment Variables
 
-### 共通
+### Common
 - `ENVIRONMENT`: dev, stg, prod
 - `COST_LEVEL`: minimal, standard, high-availability
 - `AWS_REGION`: ap-northeast-1
 
-### バックエンド
-- `ROOT_DOMAIN`: ルートドメイン名（オプション） - 環境ごとのバックエンドドメインが自動生成されます
+### Backend
+- `ROOT_DOMAIN`: Root domain name (optional) - Backend domain is auto-generated per environment
 
-### フロントエンド
-- `ROOT_DOMAIN`: ルートドメイン名（オプション） - 環境ごとのフロントエンドドメインが自動生成されます
+### Frontend
+- `ROOT_DOMAIN`: Root domain name (optional) - Frontend domain is auto-generated per environment
 
-## トラブルシューティング
+## Troubleshooting
 
-### ビルドエラー
+### Build Errors
 ```bash
 npm run clean
 npm run build
 ```
 
-### スタック削除
+### Stack Deletion
 ```bash
-# フロントエンドスタック削除
+# Delete frontend stack
 npx cdk destroy dev-FrontendStack --app "node bin/frontend.js"
 
-# バックエンドスタック削除
+# Delete backend stack
 npx cdk destroy dev-BackendStack --app "node bin/backend.js"
 
-# ネットワークスタック削除（最後に削除）
+# Delete network stack (delete last)
 npx cdk destroy dev-NetworkStack --app "node bin/network.js"
-``` 
+```
