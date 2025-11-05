@@ -1,6 +1,6 @@
 {
   "name": "automation-deploy-template-iac",
-  "version": "0.1.5",
+  "version": "0.1.6",
   "description": "AWS CDK Infrastructure as Code templates for deploying full-stack applications with FastAPI backend, Vue.js frontend, and automated deployment",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
